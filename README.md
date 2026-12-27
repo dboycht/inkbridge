@@ -27,8 +27,10 @@ InkBridge 是一个局域网数位屏原型。Windows 11 主机共享主显示�
    ```
 
 2. 在 Windows 11 x64 安装 Apple Devices，用支持数据传输的线连接 iPad，解锁并按提示信任 Windows。确认 Apple Devices 能看到 iPad，让 InkBridge 保持在 iPad 前台。
-3. 在 Windows 的 PowerShell 运行 `.\inkbridge-1.0.1-usb-windows-x64.exe -usb`。分享的是 Windows 主显示器。Pencil 落笔、拖动和抬笔对应 Windows 左键按下、移动和释放。黑边落笔会被忽略。
-4. 关闭两台设备的 Wi-Fi 验收，检查画面更新、四角落点及画图中的笔迹。再用 Pencil 按住画布时拔线，确认 Windows 左键释放。要重连，接回数据线，在 iPad 打开 InkBridge 后重新运行 Windows 程序。
+3. 使用 iPad 上的 InkBridge 1.0.1（构建 3）和配套的 Windows 有线包。在 Windows 的 PowerShell 运行 `.\inkbridge-1.0.1-usb-stream-windows-x64.exe -usb`。Pencil 落笔、拖动和抬笔对应 Windows 左键按下、移动和释放。黑边落笔会被忽略。
+4. 关闭两台设备的 Wi-Fi 验收。检查小字可读性、窗口拖动和画图中的连续曲线，再检查四角落点和抬笔。记录 Windows 控制台的 `USB send rate`。用 Pencil 按住画布时拔线，确认 Windows 左键释放。保持 Windows 程序运行，重新插线并让 InkBridge 保持在 iPad 前台，确认画面和 Pencil 自动恢复。
+
+USB 模式默认以长边 2048 像素、JPEG 画质 88 采集，目标上限 45 FPS。可用 `-usb-fps`、`-usb-long-edge`、`-usb-quality` 调整。在同一场景比较时，每次只改一个参数，并记录发送帧率和笔迹表现。
 
 USB 模式使用 Apple Mobile Device Service 的本机连接。有线版和 [USB 探针](usb-probe/README.md) 使用各自的 iPad App。
 
@@ -40,6 +42,7 @@ USB 模式使用 Apple Mobile Device Service 的本机连接。有线版和 [USB
 $inkbridgeVersion = (Get-Content version.txt -Raw).Trim()
 New-Item -ItemType Directory -Force out | Out-Null
 go test ./...
+go generate .
 go build -trimpath -o "out/inkbridge-$inkbridgeVersion-windows-x64.exe" .
 ```
 

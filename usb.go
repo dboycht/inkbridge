@@ -9,23 +9,28 @@ import (
 	"time"
 )
 
-// Each USB round sends a length-prefixed JPEG and receives a length-prefixed
-// JSON array of Pencil events. Lengths are unsigned big-endian integers.
-func exchangeUSBFrame(conn net.Conn, frame []byte) ([]inputEvent, error) {
-	if len(frame) == 0 || len(frame) > 2<<20 {
-		return nil, fmt.Errorf("invalid USB frame size: %d", len(frame))
+const usbMaxFrame = 4 << 20
+
+// Video and input are independent streams on opposite halves of the connection.
+// Each message starts with a four-byte big-endian payload length.
+func writeUSBFrame(conn net.Conn, packet []byte) error {
+	size := len(packet) - 4
+	if size <= 0 || size > usbMaxFrame {
+		return fmt.Errorf("invalid USB frame size: %d", size)
 	}
-	if err := conn.SetDeadline(time.Now().Add(inputLease)); err != nil {
+	if err := conn.SetWriteDeadline(time.Now().Add(inputLease)); err != nil {
+		return err
+	}
+	binary.BigEndian.PutUint32(packet[:4], uint32(size))
+	_, err := conn.Write(packet)
+	return err
+}
+
+func readUSBInput(conn net.Conn) ([]inputEvent, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(inputLease)); err != nil {
 		return nil, err
 	}
 	var header [4]byte
-	binary.BigEndian.PutUint32(header[:], uint32(len(frame)))
-	if _, err := conn.Write(header[:]); err != nil {
-		return nil, err
-	}
-	if _, err := conn.Write(frame); err != nil {
-		return nil, err
-	}
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
 		return nil, err
 	}
@@ -50,4 +55,16 @@ func exchangeUSBFrame(conn net.Conn, frame []byte) ([]inputEvent, error) {
 		}
 	}
 	return events, nil
+}
+
+func receiveUSBInput(conn net.Conn, session *inputSession, key string) error {
+	for {
+		events, err := readUSBInput(conn)
+		if err != nil {
+			return err
+		}
+		if session.apply(key, events) != 204 {
+			return fmt.Errorf("USB input session expired or Windows rejected input")
+		}
+	}
 }

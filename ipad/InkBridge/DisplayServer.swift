@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import ImageIO
 import Network
 import UIKit
 
@@ -16,14 +17,23 @@ final class DisplayServer: ObservableObject {
 
     private var listener: NWListener?
     private var connection: NWConnection?
-    private var timeout: Task<Void, Never>?
+    private var heartbeat: Task<Void, Never>?
+    private var flush: Task<Void, Never>?
+    private let clock = ContinuousClock()
+    private var lastFrame: ContinuousClock.Instant?
+    private var sendingInput = false
+    private var decoding = false
+    private var pendingFrame: (NWConnection, Data)?
+    private let decoder = DispatchQueue(label: "dev.inkbridge.jpeg", qos: .userInitiated)
     private var events: [PencilEvent] = []
     private let encoder = JSONEncoder()
 
     func start() {
         guard listener == nil else { return }
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 48766)
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let parameters = NWParameters(tls: nil, tcp: tcp)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 48767)
         do {
             let current = try NWListener(using: parameters)
             listener = current
@@ -50,7 +60,9 @@ final class DisplayServer: ObservableObject {
                     self.connection = incoming
                     self.status = "已连接，等待画面"
                     incoming.start(queue: .main)
+                    self.lastFrame = self.clock.now
                     self.receiveFrame(from: incoming)
+                    self.startHeartbeat(for: incoming)
                 }
             }
             current.start(queue: .main)
@@ -71,33 +83,28 @@ final class DisplayServer: ObservableObject {
         guard image != nil else { return false }
         if events.count >= 64 {
             events = [PencilEvent(kind: "cancel", x: 0, y: 0)]
+            scheduleInput()
             return false
         }
         events.append(event)
+        scheduleInput()
         return true
     }
 
     private func receiveFrame(from active: NWConnection) {
-        timeout?.cancel()
-        timeout = Task { @MainActor [weak self, weak active] in
-            do {
-                try await Task.sleep(for: .seconds(3))
-            } catch {
-                return
-            }
-            guard let self, let active, self.connection === active else { return }
-            self.disconnect(active)
-        }
         receive(4, from: active) { [weak self, weak active] header in
             guard let self, let active else { return }
             let size = header.reduce(0) { ($0 << 8) | Int($1) }
-            guard (1...(2 << 20)).contains(size) else {
+            guard (1...(4 << 20)).contains(size) else {
                 self.disconnect(active)
                 return
             }
             self.receive(size, from: active) { [weak self, weak active] jpeg in
                 guard let self, let active else { return }
-                self.reply(to: active, jpeg: jpeg)
+                self.lastFrame = self.clock.now
+                self.pendingFrame = (active, jpeg)
+                self.decodeLatest()
+                self.receiveFrame(from: active)
             }
         }
     }
@@ -116,21 +123,78 @@ final class DisplayServer: ObservableObject {
         }
     }
 
-    private func reply(to active: NWConnection, jpeg: Data) {
-        guard let frame = UIImage(data: jpeg), let payload = try? encoder.encode(events),
-              payload.count <= 8192 else {
+    private func decodeLatest() {
+        guard !decoding, let (active, jpeg) = pendingFrame else { return }
+        pendingFrame = nil
+        decoding = true
+        decoder.async { [weak self, weak active] in
+            let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            let source = CGImageSourceCreateWithData(jpeg as CFData, nil)
+            let frame = source.flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+            Task { @MainActor in
+                guard let self else { return }
+                self.decoding = false
+                if let active, self.connection === active {
+                    if let frame {
+                        self.image = UIImage(cgImage: frame)
+                    } else {
+                        self.disconnect(active)
+                    }
+                }
+                self.decodeLatest()
+            }
+        }
+    }
+
+    private func startHeartbeat(for active: NWConnection) {
+        sendInput(to: active, heartbeatOnly: true)
+        heartbeat = Task { @MainActor [weak self, weak active] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(250))
+                } catch {
+                    return
+                }
+                guard let self, let active, self.connection === active else { return }
+                if let lastFrame = self.lastFrame, lastFrame.duration(to: self.clock.now) >= .seconds(3) {
+                    self.disconnect(active)
+                    return
+                }
+                self.sendInput(to: active, heartbeatOnly: true)
+            }
+        }
+    }
+
+    private func scheduleInput() {
+        guard flush == nil, !sendingInput, !events.isEmpty, let active = connection else { return }
+        flush = Task { @MainActor [weak self, weak active] in
+            do {
+                try await Task.sleep(for: .milliseconds(8))
+            } catch {
+                return
+            }
+            guard let self, let active, self.connection === active else { return }
+            self.flush = nil
+            self.sendInput(to: active, heartbeatOnly: false)
+        }
+    }
+
+    private func sendInput(to active: NWConnection, heartbeatOnly: Bool) {
+        guard !sendingInput, heartbeatOnly || !events.isEmpty else { return }
+        guard let payload = try? encoder.encode(events), payload.count <= 8192 else {
             disconnect(active)
             return
         }
-        image = frame
+        sendingInput = true
         events.removeAll(keepingCapacity: true)
         var size = UInt32(payload.count).bigEndian
         let message = Data(bytes: &size, count: MemoryLayout<UInt32>.size) + payload
         active.send(content: message, completion: .contentProcessed { [weak self, weak active] error in
             Task { @MainActor in
                 guard let self, let active, self.connection === active else { return }
+                self.sendingInput = false
                 if error == nil {
-                    self.receiveFrame(from: active)
+                    self.scheduleInput()
                 } else {
                     self.disconnect(active)
                 }
@@ -139,8 +203,13 @@ final class DisplayServer: ObservableObject {
     }
 
     private func disconnect(_ active: NWConnection) {
-        timeout?.cancel()
-        timeout = nil
+        heartbeat?.cancel()
+        heartbeat = nil
+        flush?.cancel()
+        flush = nil
+        lastFrame = nil
+        sendingInput = false
+        pendingFrame = nil
         connection = nil
         active.cancel()
         events.removeAll()

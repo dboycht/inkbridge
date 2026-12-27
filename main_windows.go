@@ -18,6 +18,9 @@ import (
 func main() {
 	port := flag.Int("port", 8765, "LAN port for the iPad viewer")
 	usb := flag.Bool("usb", false, "share the primary display over USB to the InkBridge iPad app")
+	usbFPS := flag.Int("usb-fps", 45, "maximum USB frames per second")
+	usbEdge := flag.Int("usb-long-edge", 2048, "maximum USB frame long edge in pixels")
+	usbQuality := flag.Int("usb-quality", 88, "USB JPEG quality")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		fmt.Fprintln(os.Stderr, "Port must be between 1 and 65535.")
@@ -25,7 +28,11 @@ func main() {
 	}
 	start := func() error { return run(*port) }
 	if *usb {
-		start = runUSB
+		if *usbFPS < 10 || *usbFPS > 60 || *usbEdge < 960 || *usbEdge > 2560 || *usbQuality < 65 || *usbQuality > 95 {
+			fmt.Fprintln(os.Stderr, "USB settings: fps 10-60, long edge 960-2560, quality 65-95.")
+			os.Exit(2)
+		}
+		start = func() error { return runUSB(*usbFPS, *usbEdge, *usbQuality) }
 	}
 	if err := start(); err != nil {
 		fmt.Fprintln(os.Stderr, "InkBridge:", err)

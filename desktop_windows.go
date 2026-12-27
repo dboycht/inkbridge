@@ -54,25 +54,29 @@ func openDesktop() (*desktop, error) {
 	if ok, _, err := setDPI.Call(^uintptr(3)); ok == 0 {
 		return nil, fmt.Errorf("set per-monitor DPI awareness: %w", err)
 	}
+	return openDesktopCapture(1280, false)
+}
+
+func openDesktopCapture(longEdge int, sharp bool) (*desktop, error) {
 	width, _, _ := metrics.Call(0)
 	height, _, _ := metrics.Call(1)
 	if int32(width) <= 0 || int32(height) <= 0 {
 		return nil, fmt.Errorf("primary display is unavailable")
 	}
 	d := &desktop{width: int(width), height: int(height)}
-	if err := d.openCapture(); err != nil {
+	if err := d.openCapture(longEdge, sharp); err != nil {
 		d.close()
 		return nil, err
 	}
 	return d, nil
 }
 
-func (d *desktop) openCapture() error {
+func (d *desktop) openCapture(longEdge int, sharp bool) error {
 	width, height := d.width, d.height
 	longest := max(width, height)
-	if longest > 1280 {
-		width = max(1, width*1280/longest)
-		height = max(1, height*1280/longest)
+	if longest > longEdge {
+		width = max(1, width*longEdge/longest)
+		height = max(1, height*longEdge/longest)
 	}
 	d.frame = image.NewRGBA(image.Rect(0, 0, width, height))
 	d.screen, _, _ = getDC.Call(0)
@@ -96,6 +100,9 @@ func (d *desktop) openCapture() error {
 	}
 	d.pixels = unsafe.Slice((*byte)(backing), width*height*4)
 	setStretchMode.Call(d.canvas, 3) // COLORONCOLOR
+	if sharp && longest > longEdge {
+		setStretchMode.Call(d.canvas, 4) // HALFTONE
+	}
 	return nil
 }
 
@@ -115,17 +122,23 @@ func (d *desktop) close() {
 }
 
 func (d *desktop) capture() ([]byte, error) {
+	var output bytes.Buffer
+	err := d.captureJPEG(&output, 72)
+	return output.Bytes(), err
+}
+
+func (d *desktop) captureJPEG(output *bytes.Buffer, quality int) error {
 	width, _, _ := metrics.Call(0)
 	height, _, _ := metrics.Call(1)
 	if int(width) != d.width || int(height) != d.height {
-		return nil, fmt.Errorf("primary display resolution changed; restart InkBridge")
+		return fmt.Errorf("primary display resolution changed")
 	}
 	w, h := d.frame.Rect.Dx(), d.frame.Rect.Dy()
 	// SRCCOPY | CAPTUREBLT includes normal layered desktop windows.
 	ok, _, err := stretchBlt.Call(d.canvas, 0, 0, uintptr(w), uintptr(h),
 		d.screen, 0, 0, uintptr(d.width), uintptr(d.height), 0x40cc0020)
 	if ok == 0 {
-		return nil, fmt.Errorf("capture primary display: %w", err)
+		return fmt.Errorf("capture primary display: %w", err)
 	}
 	d.drawCursor(w, h)
 	flushGDI.Call()
@@ -135,11 +148,7 @@ func (d *desktop) capture() ([]byte, error) {
 		d.frame.Pix[i+2] = d.pixels[i]
 		d.frame.Pix[i+3] = 255
 	}
-	var output bytes.Buffer
-	if err := jpeg.Encode(&output, d.frame, &jpeg.Options{Quality: 72}); err != nil {
-		return nil, err
-	}
-	return output.Bytes(), nil
+	return jpeg.Encode(output, d.frame, &jpeg.Options{Quality: quality})
 }
 
 func (d *desktop) drawCursor(w, h int) {
@@ -187,10 +196,14 @@ type mouseInput struct {
 }
 
 func injectMouse(flags, data uint32) error {
+	return sendMouse(mouseInput{Flags: flags, Data: data})
+}
+
+func sendMouse(event mouseInput) error {
 	input := struct {
 		Kind  uint32
 		Mouse mouseInput
-	}{Mouse: mouseInput{Flags: flags, Data: data}}
+	}{Mouse: event}
 	count, _, err := sendInput.Call(1, uintptr(unsafe.Pointer(&input)), unsafe.Sizeof(input))
 	if count != 1 {
 		return fmt.Errorf("inject mouse input: %w", err)

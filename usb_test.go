@@ -2,13 +2,12 @@ package main
 
 import (
 	"encoding/binary"
-	"fmt"
 	"io"
 	"net"
 	"testing"
 )
 
-func TestUSBFrameAndPencilReply(t *testing.T) {
+func TestUSBPencilBatches(t *testing.T) {
 	for _, test := range []struct {
 		name, reply string
 		wantError   bool
@@ -24,20 +23,11 @@ func TestUSBFrameAndPencilReply(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				defer viewer.Close()
-				frame := make([]byte, 7)
-				if _, err := io.ReadFull(viewer, frame); err != nil {
-					done <- err
-					return
-				}
-				if binary.BigEndian.Uint32(frame[:4]) != 3 || string(frame[4:]) != "jpg" {
-					done <- fmt.Errorf("bad frame: %q", frame)
-					return
-				}
 				reply := binary.BigEndian.AppendUint32(nil, uint32(len(test.reply)))
 				_, err := viewer.Write(append(reply, test.reply...))
 				done <- err
 			}()
-			events, err := exchangeUSBFrame(host, []byte("jpg"))
+			events, err := readUSBInput(host)
 			if (err != nil) != test.wantError {
 				t.Fatalf("unexpected exchange error: %v", err)
 			}
@@ -48,5 +38,39 @@ func TestUSBFrameAndPencilReply(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestUSBPencilDoesNotWaitForVideo(t *testing.T) {
+	host, viewer := net.Pipe()
+	defer host.Close()
+	defer viewer.Close()
+	videoDone := make(chan error, 1)
+	go func() { videoDone <- writeUSBFrame(host, []byte{0, 0, 0, 0, 'j', 'p', 'g'}) }()
+
+	// The viewer sends input before reading any bytes of the blocked video frame.
+	replyDone := make(chan error, 1)
+	go func() {
+		const body = `[{"kind":"move","x":0.25,"y":0.5}]`
+		header := binary.BigEndian.AppendUint32(nil, uint32(len(body)))
+		_, err := viewer.Write(append(header, body...))
+		replyDone <- err
+	}()
+	events, err := readUSBInput(host)
+	if err != nil || len(events) != 1 || events[0].X != 0.25 {
+		t.Fatalf("input delayed or invalid: %v, %v", events, err)
+	}
+	if err := <-replyDone; err != nil {
+		t.Fatal(err)
+	}
+	packet := make([]byte, 7)
+	if _, err := io.ReadFull(viewer, packet); err != nil {
+		t.Fatal(err)
+	}
+	if binary.BigEndian.Uint32(packet[:4]) != 3 || string(packet[4:]) != "jpg" {
+		t.Fatalf("invalid frame: %v", packet)
+	}
+	if err := <-videoDone; err != nil {
+		t.Fatal(err)
 	}
 }
