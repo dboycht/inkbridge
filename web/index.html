@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101113">
+  <title>InkBridge</title>
+  <link rel="stylesheet" href="/viewer.css">
+  <script src="/viewer.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <strong>InkBridge</strong>
+    <span id="status" role="status" aria-live="polite"></span>
+    <button id="connect" type="button">连接</button>
+  </header>
+  <main>
+    <canvas id="screen" aria-label="Windows 主显示器"></canvas>
+    <p id="hint">请使用 Windows 程序显示的完整连接地址。</p>
+  </main>
+</body>
+</html>
