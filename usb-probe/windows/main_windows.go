@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"inkbridge/internal/usbmux"
 )
 
 var (
@@ -84,7 +86,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fmt.Println("InkBridge USB Probe | Apple Mobile Device Service | USB devices only")
-	conn, err := connectUSB(ctx, appleMobileService)
+	conn, err := usbmux.Connect(ctx, usbmux.DialService, 48765)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, "Press Enter to close.")

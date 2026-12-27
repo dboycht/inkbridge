@@ -10,9 +10,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"inkbridge/internal/usbmux"
 )
 
-func muxMock(exchange func(string, int) (string, error)) (muxDial, <-chan error) {
+const muxHeader = 16
+
+func muxMock(exchange func(string, int) (string, error)) (func(context.Context) (net.Conn, error), <-chan error) {
 	results := make(chan error, 2)
 	count := 0
 	return func(context.Context) (net.Conn, error) {
@@ -75,7 +79,7 @@ func TestConnectUSBSelectsWiredDeviceAndEncodesPort(t *testing.T) {
 			return "", fmt.Errorf("unexpected third request")
 		}
 	})
-	conn, err := connectUSB(context.Background(), dial)
+	conn, err := usbmux.Connect(context.Background(), dial, 48765)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +96,7 @@ func TestConnectUSBRefusesNetworkOnlyDevice(t *testing.T) {
 		return `<key>DeviceList</key><array><dict><key>DeviceID</key><integer>5</integer>` +
 			`<key>Properties</key><dict><key>ConnectionType</key><string>Network</string></dict></dict></array>`, nil
 	})
-	if _, err := connectUSB(context.Background(), dial); err == nil || !strings.Contains(err.Error(), "no USB Apple device") {
+	if _, err := usbmux.Connect(context.Background(), dial, 48765); err == nil || !strings.Contains(err.Error(), "no USB Apple device") {
 		t.Fatalf("connect with no USB device: %v", err)
 	}
 	if err := <-results; err != nil {

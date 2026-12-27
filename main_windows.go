@@ -17,12 +17,17 @@ import (
 
 func main() {
 	port := flag.Int("port", 8765, "LAN port for the iPad viewer")
+	usb := flag.Bool("usb", false, "share the primary display over USB to the InkBridge iPad app")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		fmt.Fprintln(os.Stderr, "Port must be between 1 and 65535.")
 		os.Exit(2)
 	}
-	if err := run(*port); err != nil {
+	start := func() error { return run(*port) }
+	if *usb {
+		start = runUSB
+	}
+	if err := start(); err != nil {
 		fmt.Fprintln(os.Stderr, "InkBridge:", err)
 		fmt.Fprintln(os.Stderr, "Press Enter to close.")
 		_, _ = fmt.Scanln()

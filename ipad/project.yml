@@ -1,0 +1,20 @@
+name: InkBridge
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  InkBridge:
+    type: application
+    platform: iOS
+    sources: [InkBridge]
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: dev.inkbridge.USBDisplay
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: ${INKBRIDGE_VERSION}
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: InkBridge
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "2"
+        CODE_SIGN_STYLE: Automatic

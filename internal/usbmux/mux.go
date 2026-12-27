@@ -1,4 +1,4 @@
-package main
+package usbmux
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 
 const (
 	muxAddress = "127.0.0.1:27015"
-	ipadPort   = 48765
 	muxHeader  = 16
 	muxVersion = 1
 	muxPlist   = 8
@@ -47,7 +46,7 @@ func (v plistValue) number() (uint32, bool) {
 
 type muxDial func(context.Context) (net.Conn, error)
 
-func appleMobileService(ctx context.Context) (net.Conn, error) {
+func DialService(ctx context.Context) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: 2 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp4", muxAddress)
 	if err != nil {
@@ -59,8 +58,8 @@ func appleMobileService(ctx context.Context) (net.Conn, error) {
 func exchangeMux(conn net.Conn, message, fields string) (plistValue, error) {
 	body := `<?xml version="1.0" encoding="UTF-8"?>` +
 		`<plist version="1.0"><dict><key>MessageType</key><string>` + message + `</string>` +
-		`<key>ProgName</key><string>InkBridge USB Probe</string>` +
-		`<key>ClientVersionString</key><string>InkBridge USB Probe</string>` + fields + `</dict></plist>`
+		`<key>ProgName</key><string>InkBridge</string>` +
+		`<key>ClientVersionString</key><string>InkBridge</string>` + fields + `</dict></plist>`
 	packet := make([]byte, muxHeader, muxHeader+len(body))
 	binary.LittleEndian.PutUint32(packet[0:4], uint32(muxHeader+len(body)))
 	binary.LittleEndian.PutUint32(packet[4:8], muxVersion)
@@ -132,7 +131,7 @@ func usbDevice(ctx context.Context, dial muxDial) (uint32, error) {
 	return deviceID, nil
 }
 
-func connectUSB(ctx context.Context, dial muxDial) (net.Conn, error) {
+func Connect(ctx context.Context, dial func(context.Context) (net.Conn, error), port uint16) (net.Conn, error) {
 	id, err := usbDevice(ctx, dial)
 	if err != nil {
 		return nil, err
@@ -145,14 +144,14 @@ func connectUSB(ctx context.Context, dial muxDial) (net.Conn, error) {
 	defer stop()
 	// usbmux expects the device TCP port in network byte order inside the plist.
 	fields := fmt.Sprintf(`<key>DeviceID</key><integer>%d</integer><key>PortNumber</key><integer>%d</integer>`,
-		id, bits.ReverseBytes16(ipadPort))
+		id, bits.ReverseBytes16(port))
 	response, err := exchangeMux(conn, "Connect", fields)
 	if err == nil {
 		number, ok := response.field("Number").number()
 		if response.field("MessageType").Text != "Result" || !ok {
 			err = fmt.Errorf("Apple service returned an invalid Connect reply")
 		} else if number != 0 {
-			err = fmt.Errorf("device rejected port %d (usbmux result %d); start the probe app on the iPad", ipadPort, number)
+			err = fmt.Errorf("device rejected port %d (usbmux result %d); open the matching InkBridge app on the iPad", port, number)
 		}
 	}
 	if err != nil {

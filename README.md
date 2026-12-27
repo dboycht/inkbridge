@@ -18,6 +18,20 @@ InkBridge 是一个局域网数位屏原型。Windows 11 主机共享主显示�
 - 在画图里拖一条线。抬笔后移动 Pencil，确认笔迹停止。再按住 Pencil 并关掉 iPad Wi-Fi，恢复前用 Windows 本地鼠标确认左键已释放。主机输入租约为 2 秒。
 - 将 Windows 光标放在可滚动的窗口内容里。单指向上滑应看到下方内容，向下滑反向滚动，Windows 光标位置保持不变。
 
+## USB 有线模式
+
+1. 在 Mac 安装 Xcode 和 XcodeGen。从项目根目录运行以下命令，打开生成的 `ipad/InkBridge.xcodeproj`。选择 iPad 真机和自己的 Signing Team，点 Run 安装并启动 InkBridge。
+
+   ```sh
+   INKBRIDGE_VERSION=$(cat version.txt) xcodegen generate --spec ipad/project.yml
+   ```
+
+2. 在 Windows 11 x64 安装 Apple Devices，用支持数据传输的线连接 iPad，解锁并按提示信任 Windows。确认 Apple Devices 能看到 iPad，让 InkBridge 保持在 iPad 前台。
+3. 在 Windows 的 PowerShell 运行 `.\inkbridge-1.0.1-usb-windows-x64.exe -usb`。分享的是 Windows 主显示器。Pencil 落笔、拖动和抬笔对应 Windows 左键按下、移动和释放。黑边落笔会被忽略。
+4. 关闭两台设备的 Wi-Fi 验收，检查画面更新、四角落点及画图中的笔迹。再用 Pencil 按住画布时拔线，确认 Windows 左键释放。要重连，接回数据线，在 iPad 打开 InkBridge 后重新运行 Windows 程序。
+
+USB 模式使用 Apple Mobile Device Service 的本机连接。有线版和 [USB 探针](usb-probe/README.md) 使用各自的 iPad App。
+
 ## 构建和检查
 
 需要 Go 1.24 或更新版本。PowerShell 中运行以下命令，生成 `out` 下的单文件程序。
