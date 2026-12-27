@@ -25,6 +25,7 @@ struct InkBridgeApp: App {
                     }
                 }
                 .persistentSystemOverlays(server.image == nil ? .visible : .hidden)
+                .statusBarHidden(server.image != nil)
                 .ignoresSafeArea()
                 .onChange(of: phase, initial: true) {
                     UIApplication.shared.isIdleTimerDisabled = phase == .active
@@ -52,46 +53,114 @@ private struct PencilDisplay: UIViewRepresentable {
     }
 }
 
-private final class PencilView: UIImageView {
+private final class PencilView: UIView {
     var send: ((PencilEvent) -> Bool)?
     private var pencil: UITouch?
+    private var strokeViewport: PixelViewport?
+    private var strokeRect: CGRect?
+    private let pixels = CALayer()
+    private var origin = CGPoint.zero
+    private var sourceSize = CGSize.zero
 
-    override var image: UIImage? {
+    var image: UIImage? {
         didSet {
-            if image == nil { pencil = nil }
+            let frame = image?.cgImage
+            let newSize = frame.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+            if sourceSize != newSize {
+                cancelStroke()
+                sourceSize = newSize
+                origin = .zero
+                setNeedsLayout()
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pixels.contents = frame
+            CATransaction.commit()
         }
     }
 
     init() {
         super.init(frame: .zero)
-        isUserInteractionEnabled = true
         isMultipleTouchEnabled = true
-        contentMode = .scaleAspectFit
+        clipsToBounds = true
+        pixels.contentsGravity = .resize
+        pixels.magnificationFilter = .nearest
+        pixels.minificationFilter = .nearest
+        layer.addSublayer(pixels)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panView))
+        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = false
+        addGestureRecognizer(pan)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private var displayRect: CGRect? {
-        guard let size = image?.size, size.width > 0, size.height > 0,
+    private var viewport: PixelViewport? {
+        guard sourceSize.width > 0, sourceSize.height > 0,
               bounds.width > 0, bounds.height > 0 else { return nil }
-        let scale = min(bounds.width / size.width, bounds.height / size.height)
-        let width = size.width * scale
-        let height = size.height * scale
-        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        return PixelViewport(
+            bounds: bounds, sourceWidth: Int(sourceSize.width), sourceHeight: Int(sourceSize.height),
+            displayScale: window?.screen.nativeScale ?? traitCollection.displayScale
+        )
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let strokeViewport, let viewport,
+           strokeViewport.bounds != viewport.bounds || strokeViewport.displayScale != viewport.displayScale {
+            cancelStroke()
+        }
+        positionPixels()
+    }
+
+    private func positionPixels() {
+        guard let viewport else { return }
+        origin = viewport.clamp(origin)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pixels.contentsScale = viewport.displayScale
+        pixels.frame = viewport.rect(at: origin)
+        CATransaction.commit()
+    }
+
+    @objc private func panView(_ pan: UIPanGestureRecognizer) {
+        let delta = pan.translation(in: self)
+        pan.setTranslation(.zero, in: self)
+        guard pencil == nil, pan.state == .began || pan.state == .changed || pan.state == .ended else { return }
+        origin.x += delta.x
+        origin.y += delta.y
+        positionPixels()
+    }
+
+    private func cancelStroke() {
+        guard pencil != nil else { return }
+        _ = send?(PencilEvent(kind: "cancel", x: 0, y: 0))
+        clearStroke()
+    }
+
+    private func clearStroke() {
+        pencil = nil
+        strokeViewport = nil
+        strokeRect = nil
     }
 
     private func sendPoint(_ kind: String, touch: UITouch) -> Bool {
-        guard let rect = displayRect else { return false }
+        guard let viewport = strokeViewport, let rect = strokeRect else { return false }
         let point = touch.location(in: self)
         guard kind != "down" || rect.contains(point) else { return false }
-        let x = min(1, max(0, (point.x - rect.minX) / rect.width))
-        let y = min(1, max(0, (point.y - rect.minY) / rect.height))
-        return send?(PencilEvent(kind: kind, x: x, y: y)) ?? false
+        let source = viewport.sourcePoint(for: point, in: rect)
+        return send?(PencilEvent(kind: kind, x: source.x, y: source.y)) ?? false
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard pencil == nil, let touch = touches.first(where: { $0.type == .pencil }),
-              sendPoint("down", touch: touch) else { return }
+        guard pencil == nil, let viewport, let touch = touches.first(where: { $0.type == .pencil }) else { return }
+        strokeViewport = viewport
+        strokeRect = viewport.rect(at: origin)
+        guard sendPoint("down", touch: touch) else {
+            clearStroke()
+            return
+        }
         pencil = touch
     }
 
@@ -99,7 +168,7 @@ private final class PencilView: UIImageView {
         guard let pencil, touches.contains(pencil) else { return }
         for touch in event?.coalescedTouches(for: pencil) ?? [pencil] {
             if !sendPoint("move", touch: touch) {
-                self.pencil = nil
+                clearStroke()
                 break
             }
         }
@@ -108,12 +177,11 @@ private final class PencilView: UIImageView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pencil, touches.contains(pencil) else { return }
         _ = sendPoint("up", touch: pencil)
-        self.pencil = nil
+        clearStroke()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pencil, touches.contains(pencil) else { return }
-        _ = send?(PencilEvent(kind: "cancel", x: 0, y: 0))
-        self.pencil = nil
+        cancelStroke()
     }
 }

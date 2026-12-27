@@ -24,7 +24,7 @@ final class DisplayServer: ObservableObject {
     private var sendingInput = false
     private var decoding = false
     private var pendingFrame: (NWConnection, Data)?
-    private let decoder = DispatchQueue(label: "dev.inkbridge.jpeg", qos: .userInitiated)
+    private let decoder = DispatchQueue(label: "dev.inkbridge.frames", qos: .userInitiated)
     private var events: [PencilEvent] = []
     private let encoder = JSONEncoder()
 
@@ -33,7 +33,7 @@ final class DisplayServer: ObservableObject {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let parameters = NWParameters(tls: nil, tcp: tcp)
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 48767)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 48768)
         do {
             let current = try NWListener(using: parameters)
             listener = current
@@ -95,14 +95,14 @@ final class DisplayServer: ObservableObject {
         receive(4, from: active) { [weak self, weak active] header in
             guard let self, let active else { return }
             let size = header.reduce(0) { ($0 << 8) | Int($1) }
-            guard (1...(4 << 20)).contains(size) else {
+            guard (1...(32 << 20)).contains(size) else {
                 self.disconnect(active)
                 return
             }
-            self.receive(size, from: active) { [weak self, weak active] jpeg in
+            self.receive(size, from: active) { [weak self, weak active] frame in
                 guard let self, let active else { return }
                 self.lastFrame = self.clock.now
-                self.pendingFrame = (active, jpeg)
+                self.pendingFrame = (active, frame)
                 self.decodeLatest()
                 self.receiveFrame(from: active)
             }
@@ -124,12 +124,12 @@ final class DisplayServer: ObservableObject {
     }
 
     private func decodeLatest() {
-        guard !decoding, let (active, jpeg) = pendingFrame else { return }
+        guard !decoding, let (active, pixels) = pendingFrame else { return }
         pendingFrame = nil
         decoding = true
         decoder.async { [weak self, weak active] in
             let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-            let source = CGImageSourceCreateWithData(jpeg as CFData, nil)
+            let source = CGImageSourceCreateWithData(pixels as CFData, nil)
             let frame = source.flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
             Task { @MainActor in
                 guard let self else { return }

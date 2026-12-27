@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const usbMaxFrame = 4 << 20
+const usbMaxFrame = 32 << 20
 
 // Video and input are independent streams on opposite halves of the connection.
 // Each message starts with a four-byte big-endian payload length.

@@ -54,27 +54,27 @@ func openDesktop() (*desktop, error) {
 	if ok, _, err := setDPI.Call(^uintptr(3)); ok == 0 {
 		return nil, fmt.Errorf("set per-monitor DPI awareness: %w", err)
 	}
-	return openDesktopCapture(1280, false)
+	return openDesktopCapture(1280)
 }
 
-func openDesktopCapture(longEdge int, sharp bool) (*desktop, error) {
+func openDesktopCapture(longEdge int) (*desktop, error) {
 	width, _, _ := metrics.Call(0)
 	height, _, _ := metrics.Call(1)
 	if int32(width) <= 0 || int32(height) <= 0 {
 		return nil, fmt.Errorf("primary display is unavailable")
 	}
 	d := &desktop{width: int(width), height: int(height)}
-	if err := d.openCapture(longEdge, sharp); err != nil {
+	if err := d.openCapture(longEdge); err != nil {
 		d.close()
 		return nil, err
 	}
 	return d, nil
 }
 
-func (d *desktop) openCapture(longEdge int, sharp bool) error {
+func (d *desktop) openCapture(longEdge int) error {
 	width, height := d.width, d.height
 	longest := max(width, height)
-	if longest > longEdge {
+	if longEdge > 0 && longest > longEdge {
 		width = max(1, width*longEdge/longest)
 		height = max(1, height*longEdge/longest)
 	}
@@ -100,9 +100,6 @@ func (d *desktop) openCapture(longEdge int, sharp bool) error {
 	}
 	d.pixels = unsafe.Slice((*byte)(backing), width*height*4)
 	setStretchMode.Call(d.canvas, 3) // COLORONCOLOR
-	if sharp && longest > longEdge {
-		setStretchMode.Call(d.canvas, 4) // HALFTONE
-	}
 	return nil
 }
 
@@ -128,6 +125,13 @@ func (d *desktop) capture() ([]byte, error) {
 }
 
 func (d *desktop) captureJPEG(output *bytes.Buffer, quality int) error {
+	if err := d.capturePixels(); err != nil {
+		return err
+	}
+	return jpeg.Encode(output, d.frame, &jpeg.Options{Quality: quality})
+}
+
+func (d *desktop) capturePixels() error {
 	width, _, _ := metrics.Call(0)
 	height, _, _ := metrics.Call(1)
 	if int(width) != d.width || int(height) != d.height {
@@ -148,7 +152,7 @@ func (d *desktop) captureJPEG(output *bytes.Buffer, quality int) error {
 		d.frame.Pix[i+2] = d.pixels[i]
 		d.frame.Pix[i+3] = 255
 	}
-	return jpeg.Encode(output, d.frame, &jpeg.Options{Quality: quality})
+	return nil
 }
 
 func (d *desktop) drawCursor(w, h int) {

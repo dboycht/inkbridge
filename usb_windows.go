@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image/png"
 	"net"
 	"os"
 	"os/signal"
@@ -14,7 +15,7 @@ import (
 	"inkbridge/internal/usbmux"
 )
 
-func runUSB(fps, longEdge, quality int) error {
+func runUSB(fps int) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	runtime.LockOSThread()
@@ -22,14 +23,14 @@ func runUSB(fps, longEdge, quality int) error {
 	if ok, _, err := setDPI.Call(^uintptr(3)); ok == 0 {
 		return fmt.Errorf("set per-monitor DPI awareness: %w", err)
 	}
-	fmt.Printf("InkBridge %s | USB stream | up to %d fps, %d px, JPEG %d\n", strings.TrimSpace(version), fps, longEdge, quality)
+	fmt.Printf("InkBridge %s | USB 2x pixel viewport | native pixels, lossless PNG | up to %d fps\n", strings.TrimSpace(version), fps)
 	fmt.Println("Open the updated InkBridge iPad app. Ctrl+C stops sharing.")
 	lastMessage := ""
 	for ctx.Err() == nil {
-		conn, err := usbmux.Connect(ctx, usbmux.DialService, 48767)
+		conn, err := usbmux.Connect(ctx, usbmux.DialService, 48768)
 		if err == nil {
 			lastMessage = ""
-			err = streamUSB(ctx, conn, fps, longEdge, quality)
+			err = streamUSB(ctx, conn, fps)
 		}
 		if err != nil && ctx.Err() == nil && err.Error() != lastMessage {
 			lastMessage = err.Error()
@@ -45,11 +46,11 @@ func runUSB(fps, longEdge, quality int) error {
 	return nil
 }
 
-func streamUSB(ctx context.Context, conn net.Conn, fps, longEdge, quality int) error {
+func streamUSB(ctx context.Context, conn net.Conn, fps int) error {
 	defer conn.Close()
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopClose()
-	screen, err := openDesktopCapture(longEdge, true)
+	screen, err := openDesktopCapture(0)
 	if err != nil {
 		return err
 	}
@@ -67,7 +68,7 @@ func streamUSB(ctx context.Context, conn net.Conn, fps, longEdge, quality int) e
 	}()
 	fmt.Printf("USB connected | primary %dx%d | streaming %dx%d\n",
 		screen.width, screen.height, screen.frame.Rect.Dx(), screen.frame.Rect.Dy())
-	frameErr := sendUSBVideo(ctx, conn, screen, fps, quality)
+	frameErr := sendUSBVideo(ctx, conn, screen, fps)
 	_ = conn.Close()
 	inputErr := <-inputDone
 	if err := session.close(); err != nil {
@@ -86,11 +87,12 @@ func streamUSB(ctx context.Context, conn net.Conn, fps, longEdge, quality int) e
 	return inputErr
 }
 
-func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps, quality int) error {
+func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int) error {
 	ticker := time.NewTicker(time.Second / time.Duration(fps))
 	defer ticker.Stop()
 	var packet bytes.Buffer
 	var header [4]byte
+	encoder := png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &frameEncoderBuffer{}}
 	lastReport, frameCount := time.Now(), 0
 	for {
 		select {
@@ -99,7 +101,10 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps, qual
 		case <-ticker.C:
 			packet.Reset()
 			packet.Write(header[:])
-			if err := screen.captureJPEG(&packet, quality); err != nil {
+			if err := screen.capturePixels(); err != nil {
+				return err
+			}
+			if err := encoder.Encode(&packet, screen.frame); err != nil {
 				return err
 			}
 			if err := writeUSBFrame(conn, packet.Bytes()); err != nil {
@@ -114,6 +119,12 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps, qual
 		}
 	}
 }
+
+// A USB session encodes frames serially, so it only needs one PNG work buffer.
+type frameEncoderBuffer struct{ buffer *png.EncoderBuffer }
+
+func (p *frameEncoderBuffer) Get() *png.EncoderBuffer       { return p.buffer }
+func (p *frameEncoderBuffer) Put(buffer *png.EncoderBuffer) { p.buffer = buffer }
 
 type usbMouse struct{ *desktop }
 
