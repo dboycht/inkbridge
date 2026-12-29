@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"image/png"
 	"net"
 	"os"
 	"os/signal"
@@ -90,41 +88,50 @@ func streamUSB(ctx context.Context, conn net.Conn, fps int) error {
 func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int) error {
 	ticker := time.NewTicker(time.Second / time.Duration(fps))
 	defer ticker.Stop()
-	var packet bytes.Buffer
-	var header [4]byte
-	encoder := png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &frameEncoderBuffer{}}
-	lastReport, frameCount := time.Now(), 0
+	encoder := newBandEncoder(screen.width, screen.height)
+	lastReport := time.Now()
+	var lastSend time.Time
+	var captures, frames, changed, size int
+	var capture, encode, write time.Duration
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			packet.Reset()
-			packet.Write(header[:])
-			if err := screen.capturePixels(); err != nil {
+			start := time.Now()
+			if err := screen.captureDIB(); err != nil {
 				return err
 			}
-			if err := encoder.Encode(&packet, screen.frame); err != nil {
-				return err
+			captured := time.Now()
+			packet, n := encoder.encode(screen.pixels)
+			ready := time.Now()
+			captures++
+			capture += captured.Sub(start)
+			encode += ready.Sub(captured)
+			// Keep the viewer's three-second watchdog alive on static desktops.
+			if n > 0 || ready.Sub(lastSend) >= 500*time.Millisecond {
+				if err := writeUSBFrame(conn, packet); err != nil {
+					return fmt.Errorf("send USB video: %w", err)
+				}
+				lastSend = time.Now()
+				write += lastSend.Sub(ready)
+				frames++
+				changed += n
+				size += len(packet)
 			}
-			if err := writeUSBFrame(conn, packet.Bytes()); err != nil {
-				return fmt.Errorf("send USB video: %w", err)
-			}
-			frameCount++
 			now := time.Now()
-			if elapsed := now.Sub(lastReport); elapsed >= 5*time.Second {
-				fmt.Printf("USB send rate: %.1f fps\n", float64(frameCount)/elapsed.Seconds())
-				lastReport, frameCount = now, 0
+			if elapsed := now.Sub(lastReport).Seconds(); elapsed >= 5 {
+				ms := func(d time.Duration, count int) float64 {
+					return float64(d) / float64(time.Millisecond) / float64(max(1, count))
+				}
+				fmt.Printf("USB send rate: %.1f fps | scan %.1f fps | capture %.2f ms | encode %.2f ms | write %.2f ms | %.0f KiB/frame | changed %.1f/%d bands\n", float64(frames)/elapsed, float64(captures)/elapsed, ms(capture, captures), ms(encode, captures), ms(write, frames), float64(size)/1024/float64(max(1, frames)), float64(changed)/float64(max(1, frames)), len(encoder.bands))
+				lastReport = now
+				captures, frames, changed, size = 0, 0, 0, 0
+				capture, encode, write = 0, 0, 0
 			}
 		}
 	}
 }
-
-// A USB session encodes frames serially, so it only needs one PNG work buffer.
-type frameEncoderBuffer struct{ buffer *png.EncoderBuffer }
-
-func (p *frameEncoderBuffer) Get() *png.EncoderBuffer       { return p.buffer }
-func (p *frameEncoderBuffer) Put(buffer *png.EncoderBuffer) { p.buffer = buffer }
 
 type usbMouse struct{ *desktop }
 

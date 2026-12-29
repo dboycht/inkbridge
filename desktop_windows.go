@@ -132,6 +132,19 @@ func (d *desktop) captureJPEG(output *bytes.Buffer, quality int) error {
 }
 
 func (d *desktop) capturePixels() error {
+	if err := d.captureDIB(); err != nil {
+		return err
+	}
+	for i := 0; i < len(d.pixels); i += 4 {
+		d.frame.Pix[i] = d.pixels[i+2]
+		d.frame.Pix[i+1] = d.pixels[i+1]
+		d.frame.Pix[i+2] = d.pixels[i]
+		d.frame.Pix[i+3] = 255
+	}
+	return nil
+}
+
+func (d *desktop) captureDIB() error {
 	width, _, _ := metrics.Call(0)
 	height, _, _ := metrics.Call(1)
 	if int(width) != d.width || int(height) != d.height {
@@ -146,12 +159,6 @@ func (d *desktop) capturePixels() error {
 	}
 	d.drawCursor(w, h)
 	flushGDI.Call()
-	for i := 0; i < len(d.pixels); i += 4 {
-		d.frame.Pix[i] = d.pixels[i+2]
-		d.frame.Pix[i+1] = d.pixels[i+1]
-		d.frame.Pix[i+2] = d.pixels[i]
-		d.frame.Pix[i+3] = 255
-	}
 	return nil
 }
 
