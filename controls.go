@@ -11,7 +11,10 @@ import (
 )
 
 type usbStatus struct {
-	state, device, backend, region, rate, detail string
+	state                         projectionState
+	device, backend, region, rate string
+	effectiveFPS                  int
+	missingService                bool
 }
 type usbControl struct {
 	limit   atomic.Int32
@@ -31,7 +34,7 @@ func (c *usbControl) change(f func(*usbStatus)) {
 		c.notify()
 	}
 }
-func (c *usbControl) reset(state string) {
+func (c *usbControl) reset(state projectionState) {
 	c.change(func(s *usbStatus) { *s = usbStatus{state: state} })
 }
 func (c *usbControl) effective(request int) int {

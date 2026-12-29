@@ -29,18 +29,35 @@ func (c layoutCheck) curve(color, width int, coords ...int) {
 }
 func TestPanelLayout(t *testing.T) {
 	check := layoutCheck{t, box{0, 0, panelWidth, panelHeight}}
-	for _, state := range []string{"未投影", "正在连接", "等待 iPad", "投影中"} {
-		running := state != "未投影"
-		paintPanel(check, usbStatus{state: state}, false)
-		for _, id := range []int{1, 30, 45, 60} {
-			b := buttonBox(id)
-			check.check(b)
-			for _, limit := range []int{30, 45, 60} {
-				paintChoice(layoutCheck{t, b}, id, limit, running, false)
+	for _, copy := range []*panelStrings{&panelEnglish, &panelSimplifiedChinese, &panelTraditionalChinese} {
+		for _, state := range []projectionState{projectionIdle, projectionConnecting, projectionWaiting, projectionActive} {
+			paintPanel(check, usbStatus{state: state, effectiveFPS: 60}, false, copy)
+			for _, id := range []int{1, 30, 45, 60} {
+				b := buttonBox(id)
+				check.check(b)
+				for _, limit := range []int{30, 45, 60} {
+					paintChoice(layoutCheck{t, b}, id, limit, state != projectionIdle, false, copy)
+				}
 			}
 		}
 	}
 	if panelFont("投影区域", 400) == panelFont("60 fps", 600) {
 		t.Fatal("font selection")
+	}
+}
+
+func TestPanelLanguage(t *testing.T) {
+	for id, want := range map[uint16]*panelStrings{
+		0x0804: &panelSimplifiedChinese,
+		0x1004: &panelSimplifiedChinese,
+		0x0404: &panelTraditionalChinese,
+		0x0c04: &panelTraditionalChinese,
+		0x1404: &panelTraditionalChinese,
+		0x0409: &panelEnglish,
+		0x0411: &panelEnglish,
+	} {
+		if got := panelStringsForLanguage(id); got != want {
+			t.Errorf("language %#04x: got %q, want %q", id, got.title, want.title)
+		}
 	}
 }

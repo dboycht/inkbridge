@@ -35,17 +35,13 @@ func serveUSB(ctx context.Context, control *usbControl) error {
 		conn, err := usbmux.Connect(ctx, usbmux.DialService, 48768)
 		if err == nil {
 			lastMessage = ""
-			control.reset("正在连接")
+			control.reset(projectionConnecting)
 			err = streamUSB(ctx, conn, control)
 		}
 		if err != nil && ctx.Err() == nil && err.Error() != lastMessage {
 			lastMessage = err.Error()
-			control.reset("等待 iPad")
 			control.change(func(s *usbStatus) {
-				s.detail = "请连接数据线并打开 iPad 上的 InkBridge"
-				if strings.Contains(lastMessage, "Apple Mobile Device Service") {
-					s.detail = "请安装 Apple Devices 并检查设备服务"
-				}
+				*s = usbStatus{state: projectionWaiting, missingService: strings.Contains(lastMessage, "Apple Mobile Device Service")}
 			})
 			fmt.Printf("USB unavailable: %s. Retrying automatically.\n", lastMessage)
 		}
@@ -184,13 +180,13 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, control *
 				lastSend = time.Now()
 				if frames == 0 || moved {
 					control.change(func(s *usbStatus) {
-						s.state = "投影中"
+						s.state = projectionActive
 						s.region = fmt.Sprintf("%d × %d", r.Dx(), r.Dy())
 						s.backend = "GDI"
 						if source.gpu != nil {
 							s.backend = "DXGI · D3D11"
 						}
-						s.detail = fmt.Sprintf("生效上限 %d fps   ·   无损 PNG", fps)
+						s.effectiveFPS = fps
 					})
 				}
 				if moved || n > 0 {

@@ -24,50 +24,46 @@ type surface interface {
 
 func buttonBox(id int) box {
 	if id == 1 {
-		return box{322, 394, 134, 34}
+		return box{296, 394, 160, 34}
 	}
 	return box{24 + ((id-30)/15)*146, 279, 140, 36}
 }
-func buttonLabel(id int, running bool) string {
+func buttonLabel(id int, running bool, copy *panelStrings) string {
 	if id != 1 {
 		return fmt.Sprintf("%d fps", id)
 	}
 	if running {
-		return "停止投影"
+		return copy.stop
 	}
-	return "开始 USB 投影"
+	return copy.start
 }
-func paintPanel(c surface, s usbStatus, unsaved bool) {
+func paintPanel(c surface, s usbStatus, unsaved bool, copy *panelStrings) {
 	c.solid(box{0, 0, panelWidth, panelHeight}, paper)
 	c.curve(0, 4, 26, 46, 35, 45, 49, 10, 47, 27, 45, 46, 28, 56, 47, 43, 53, 39, 56, 37, 64, 37)
 	c.text(box{78, 16, 220, 42}, "InkBridge", 25, 600, 0x101010, 0)
 	dot := 0x808080
-	if s.state == "投影中" {
+	if s.state == projectionActive {
 		dot = 0x10893e
-	} else if s.state != "未投影" {
+	} else if s.state != projectionIdle {
 		dot = accent
 	}
-	dotX := 390
-	if s.state == "等待 iPad" || s.state == "正在连接" {
-		dotX = 374
-	}
-	c.solid(box{dotX, 34, 8, 8}, dot)
-	c.text(box{370, 24, 86, 28}, s.state, 14, 400, ink, 2)
+	c.solid(box{322, 34, 8, 8}, dot)
+	c.text(box{338, 24, 118, 28}, copy.states[s.state], 14, 400, ink, 0)
 	c.solid(box{24, 73, 432, 1}, line)
-	c.text(box{24, 87, 432, 30}, "USB 投影", 19, 500, ink, 0)
-	sub := s.detail
-	hint := "与 iPad 取较低值"
-	if s.state == "投影中" {
+	c.text(box{24, 87, 432, 30}, copy.title, 19, 500, ink, 0)
+	sub := copy.connect
+	hint := copy.lowerLimit
+	if s.state == projectionActive {
 		sub = s.device
 		if sub == "" {
-			sub = "Windows 主显示器"
+			sub = copy.display
 		}
-		hint = "当前" + strings.SplitN(s.detail, "   ·", 2)[0]
-	} else if sub == "" {
-		sub = "用数据线连接 iPad，打开 InkBridge。"
+		hint = fmt.Sprintf(copy.effectiveLimit, s.effectiveFPS)
+	} else if s.missingService {
+		sub = copy.install
 	}
 	c.text(box{24, 117, 432, 24}, sub, 14, 400, muted, 0)
-	for i, t := range []string{"采集方式", "投影区域", "实际发送"} {
+	for i, t := range copy.metrics {
 		x := 24 + i*150
 		val := []string{s.backend, s.region, s.rate}[i]
 		if val == "" {
@@ -77,18 +73,18 @@ func paintPanel(c surface, s usbStatus, unsaved bool) {
 		c.text(box{x, 182, 132, 28}, val, 17, 600, ink, 0)
 	}
 	c.solid(box{24, 226, 432, 1}, line)
-	c.text(box{24, 241, 190, 28}, "发送帧率上限", 17, 500, ink, 0)
+	c.text(box{24, 241, 190, 28}, copy.rateLimit, 17, 500, ink, 0)
 	col := muted
 	if unsaved {
-		hint, col = "未能保存设置", 0xad342f
+		hint, col = copy.saveError, 0xad342f
 	}
 	c.text(box{214, 241, 242, 28}, hint, 13, 400, col, 2)
-	c.text(box{24, 328, 432, 24}, "以电脑和 iPad 中较低的上限为准。画面静止时自动降帧。", 13, 400, muted, 0)
+	c.text(box{24, 328, 432, 24}, copy.rateExplanation, 13, 400, muted, 0)
 	c.solid(box{0, 376, panelWidth, 70}, 0xf2f2f2)
 	c.solid(box{0, 376, panelWidth, 1}, line)
-	c.text(box{24, 398, 285, 26}, "单指双击 iPad 画布打开设置", 13, 400, muted, 0)
+	c.text(box{24, 398, 262, 26}, copy.settingsHint, 13, 400, muted, 0)
 }
-func paintChoice(c surface, id, limit int, running, pressed bool) {
+func paintChoice(c surface, id, limit int, running, pressed bool, copy *panelStrings) {
 	b := buttonBox(id)
 	b.X, b.Y = 0, 0
 	bg, fg := 0xe4e4e4, ink
@@ -114,7 +110,7 @@ func paintChoice(c surface, id, limit int, running, pressed bool) {
 	if id == 1 {
 		size = 14
 	}
-	c.text(b, buttonLabel(id, running), size, 400, fg, 1)
+	c.text(b, buttonLabel(id, running, copy), size, 400, fg, 1)
 }
 func panelFont(t string, weight int) string {
 	if strings.IndexFunc(t, func(r rune) bool { return r >= 0x2e80 }) >= 0 {

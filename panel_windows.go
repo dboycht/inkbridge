@@ -44,6 +44,7 @@ func rgb(v uintptr) uintptr { return v>>16 | (v & 0xff00) | (v&255)<<16 }
 type panel struct {
 	usbControl
 	dpi     int
+	copy    *panelStrings
 	path    string
 	cancel  context.CancelFunc
 	done    chan error
@@ -84,6 +85,9 @@ func (s nativeSurface) curve(color, width int, coords ...int) {
 func (s nativeSurface) text(b box, t string, size, weight, color, align int) {
 	r := s.p.rect(b.X, b.Y, b.W, b.H)
 	face := panelFont(t, weight)
+	if face == "Microsoft YaHei UI" && s.p.copy == &panelTraditionalChinese {
+		face = "Microsoft JhengHei UI"
+	}
 	font, _, _ := gdi32.NewProc("CreateFontW").Call(0-s.p.px(size), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide(face))))
 	old, _, _ := selectObject.Call(s.dc, font)
 	gdi32.NewProc("SetBkMode").Call(s.dc, 1)
@@ -96,25 +100,25 @@ func (p *panel) paint(dc uintptr) {
 	// Compose once per state change, then blit without flashing the background.
 	mem, _, _ := createDC.Call(dc)
 	if mem == 0 {
-		paintPanel(nativeSurface{p, dc}, p.status, p.unsaved)
+		paintPanel(nativeSurface{p, dc}, p.status, p.unsaved, p.copy)
 		return
 	}
 	defer deleteDC.Call(mem)
 	w, h := p.px(panelWidth), p.px(panelHeight)
 	bmp, _, _ := gdi32.NewProc("CreateCompatibleBitmap").Call(dc, w, h)
 	if bmp == 0 {
-		paintPanel(nativeSurface{p, dc}, p.status, p.unsaved)
+		paintPanel(nativeSurface{p, dc}, p.status, p.unsaved, p.copy)
 		return
 	}
 	old, _, _ := selectObject.Call(mem, bmp)
-	paintPanel(nativeSurface{p, mem}, p.status, p.unsaved)
+	paintPanel(nativeSurface{p, mem}, p.status, p.unsaved, p.copy)
 	bitBlt.Call(dc, 0, 0, w, h, mem, 0, 0, 0x00cc0020)
 	selectObject.Call(mem, old)
 	deleteObject.Call(bmp)
 }
-func (p *panel) label(id int) string { return buttonLabel(id, p.cancel != nil) }
+func (p *panel) label(id int) string { return buttonLabel(id, p.cancel != nil, p.copy) }
 func (p *panel) drawButton(b *buttonDraw) {
-	paintChoice(nativeSurface{p, b.dc}, int(b.id), int(p.limit.Load()), p.cancel != nil, b.state&1 != 0)
+	paintChoice(nativeSurface{p, b.dc}, int(b.id), int(p.limit.Load()), p.cancel != nil, b.state&1 != 0, p.copy)
 	if b.state&16 != 0 {
 		r := b.rect
 		r.left += 4
@@ -131,7 +135,7 @@ func (p *panel) stop() {
 	p.cancel()
 	<-p.done
 	p.cancel = nil
-	p.reset("未投影")
+	p.reset(projectionIdle)
 }
 func (p *panel) refresh(hwnd uintptr) {
 	p.status = p.snapshot()
@@ -157,7 +161,7 @@ func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				ctx, cancel := context.WithCancel(context.Background())
 				p.cancel = cancel
 				p.done = make(chan error, 1)
-				p.reset("等待 iPad")
+				p.reset(projectionWaiting)
 				go func() { p.done <- serveUSB(ctx, &p.usbControl) }()
 			}
 		} else if validLimit(id) {
@@ -200,12 +204,13 @@ func runPanel() {
 	defer runtime.UnlockOSThread()
 	setDPI.Call(^uintptr(3))
 	dpi, _, _ := user32.NewProc("GetDpiForSystem").Call()
-	p := &panel{dpi: int(dpi), buttons: make(map[int]uintptr)}
+	languageID, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage").Call()
+	p := &panel{dpi: int(dpi), copy: panelStringsForLanguage(uint16(languageID)), buttons: make(map[int]uintptr)}
 	if root, err := os.UserConfigDir(); err == nil {
 		p.path = filepath.Join(root, "InkBridge", "usb-fps.txt")
 	}
 	p.limit.Store(int32(readLimit(p.path)))
-	p.reset("未投影")
+	p.reset(projectionIdle)
 	p.status = p.snapshot()
 	inst, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
@@ -227,7 +232,7 @@ func runPanel() {
 	user32.NewProc("AdjustWindowRectExForDpi").Call(uintptr(unsafe.Pointer(&r)), style, 0, 0, dpi)
 	hwnd, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(class.name)), uintptr(unsafe.Pointer(wide("InkBridge"))), style, 0x80000000, 0, uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0, 0, inst, 0)
 	fail := func() {
-		user32.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(wide("无法创建投影面板。请使用命令行版。"))), uintptr(unsafe.Pointer(wide("InkBridge"))), 16)
+		user32.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(wide(p.copy.createError))), uintptr(unsafe.Pointer(wide("InkBridge"))), 16)
 	}
 	if hwnd == 0 {
 		fail()

@@ -28,9 +28,9 @@ struct InkBridgeApp: App {
                 .overlay(alignment: .bottom) {
                     if !guideSeen && !settings && server.image != nil && phase == .active {
                         VStack(spacing: 5) {
-                            Label("单指双击画布，打开投影设置", systemImage: "hand.tap")
+                            Label("Double-tap the canvas with one finger to open Projection Settings", systemImage: "hand.tap")
                                 .font(.headline)
-                            Text("单指拖动平移桌面 · 用 Pencil 书写")
+                            Text("Drag with one finger to pan · Write with Apple Pencil")
                                 .font(.subheadline)
                         }
                         .foregroundStyle(.white)

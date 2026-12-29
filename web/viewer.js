@@ -1,9 +1,108 @@
+const translations = {
+  "en": {
+    connect: "Connect",
+    disconnect: "Disconnect",
+    screen: "Windows primary display",
+    initialHint: "Open the full connection address shown in the Windows app.",
+    reconnectHint: "Tap Connect to reopen the Windows display.",
+    videoTimeout: "The Windows video stream timed out",
+    videoDisconnected: "The video connection closed",
+    connected: "Connected",
+    missingKey: "The connection address is missing its key",
+    connecting: "Connecting",
+    waiting: "Waiting for the Windows display.",
+    newAddress: "Open the new address shown in the Windows app",
+    inputUnavailable: "Windows can't receive input right now",
+    timeout: "Connection timed out",
+    inputRejected: "Windows rejected mouse input",
+    inputDisconnected: "The input connection closed",
+    inputTimeout: "Input connection timed out",
+    slowNetwork: "The network is too slow. Input was disconnected.",
+    disconnected: "Disconnected",
+    paused: "Paused",
+    connectionFailed: "Could not connect to the Windows display",
+  },
+  "zh-Hans": {
+    connect: "连接",
+    disconnect: "断开",
+    screen: "Windows 主显示器",
+    initialHint: "请使用 Windows 程序显示的完整连接地址。",
+    reconnectHint: "点按连接可重新打开 Windows 画面。",
+    videoTimeout: "Windows 画面超时",
+    videoDisconnected: "画面连接已断开",
+    connected: "已连接",
+    missingKey: "连接地址缺少凭据",
+    connecting: "正在连接",
+    waiting: "正在等待 Windows 画面。",
+    newAddress: "请打开 Windows 程序显示的新地址",
+    inputUnavailable: "Windows 当前无法接收输入",
+    timeout: "连接超时",
+    inputRejected: "Windows 拒绝了鼠标输入",
+    inputDisconnected: "输入连接已断开",
+    inputTimeout: "输入连接超时",
+    slowNetwork: "网络过慢，输入已断开",
+    disconnected: "已断开",
+    paused: "已暂停",
+    connectionFailed: "无法连接 Windows 画面",
+  },
+  "zh-Hant": {
+    connect: "連線",
+    disconnect: "中斷連線",
+    screen: "Windows 主顯示器",
+    initialHint: "請開啟 Windows 應用程式顯示的完整連線網址。",
+    reconnectHint: "點一下「連線」重新開啟 Windows 畫面。",
+    videoTimeout: "等待 Windows 畫面逾時",
+    videoDisconnected: "畫面連線已中斷",
+    connected: "已連線",
+    missingKey: "連線網址缺少金鑰",
+    connecting: "正在連線",
+    waiting: "正在等待 Windows 畫面。",
+    newAddress: "請開啟 Windows 應用程式顯示的新網址",
+    inputUnavailable: "Windows 目前無法接收輸入",
+    timeout: "連線逾時",
+    inputRejected: "Windows 拒絕了滑鼠輸入",
+    inputDisconnected: "輸入連線已中斷",
+    inputTimeout: "輸入連線逾時",
+    slowNetwork: "網路速度過慢，輸入連線已中斷。",
+    disconnected: "已中斷連線",
+    paused: "已暫停",
+    connectionFailed: "無法連線至 Windows 畫面",
+  },
+};
+
+function viewerLanguage(preferences) {
+  for (const locale of preferences) {
+    const parts = locale.toLowerCase().split("-");
+    if (parts[0] === "en") return "en";
+    if (parts[0] === "zh") {
+      if (parts.includes("hant")) return "zh-Hant";
+      if (parts.includes("hans")) return "zh-Hans";
+      return ["tw", "hk", "mo"].includes(parts[1]) ? "zh-Hant" : "zh-Hans";
+    }
+  }
+  return "en";
+}
+
+class ViewerError extends Error {}
+
+function connectionMessage(error, timeout, fallback) {
+  if (error.name === "TimeoutError") return timeout;
+  return error instanceof ViewerError ? error.message : fallback;
+}
+
+const language = viewerLanguage(navigator.languages?.length ? navigator.languages : [navigator.language]);
+const copy = translations[language];
+document.documentElement.lang = language;
+
 const screen = document.querySelector("#screen");
 const context = screen.getContext("2d", { alpha: false });
 const status = document.querySelector("#status");
 const button = document.querySelector("#connect");
 const hint = document.querySelector("#hint");
 const linkKey = location.hash.slice(1);
+screen.setAttribute("aria-label", copy.screen);
+button.textContent = copy.connect;
+hint.textContent = copy.initialHint;
 
 let connection = null;
 let frame = null;
@@ -59,9 +158,9 @@ function endConnection(message) {
   frame = null;
   draw();
   status.textContent = message;
-  hint.textContent = "点按连接可重新打开 Windows 画面。";
+  hint.textContent = copy.reconnectHint;
   hint.hidden = false;
-  button.textContent = "连接";
+  button.textContent = copy.connect;
 }
 
 function signalFor(current, timeout) {
@@ -76,10 +175,10 @@ async function receiveFrames(current) {
       signal: signalFor(current, 2500),
     });
     if (response.status === 204) {
-      if (performance.now() - lastFrame > 4000) throw new Error("Windows 画面超时");
+      if (performance.now() - lastFrame > 4000) throw new ViewerError(copy.videoTimeout);
       continue;
     }
-    if (!response.ok) throw new Error("画面连接已断开");
+    if (!response.ok) throw new ViewerError(copy.videoDisconnected);
     const next = await createImageBitmap(await response.blob());
     if (connection !== current) {
       next.close();
@@ -91,25 +190,25 @@ async function receiveFrames(current) {
     frame = next;
     draw();
     hint.hidden = true;
-    status.textContent = "已连接";
+    status.textContent = copy.connected;
   }
 }
 
 async function connect() {
   if (connection || document.hidden) return;
   if (!/^[0-9a-f]{32}$/.test(linkKey)) {
-    status.textContent = "连接地址缺少凭据";
+    status.textContent = copy.missingKey;
     return;
   }
   const current = { controller: new AbortController(), key: null, queue: [], sending: false };
   connection = current;
-  button.textContent = "断开";
-  status.textContent = "正在连接";
-  hint.textContent = "正在等待 Windows 画面。";
+  button.textContent = copy.disconnect;
+  status.textContent = copy.connecting;
+  hint.textContent = copy.waiting;
   try {
     const response = await request("/connect", linkKey, { method: "POST", signal: signalFor(current, 2500) });
-    if (response.status === 401) throw new Error("请打开 Windows 程序显示的新地址");
-    if (!response.ok) throw new Error("Windows 当前无法接收输入");
+    if (response.status === 401) throw new ViewerError(copy.newAddress);
+    if (!response.ok) throw new ViewerError(copy.inputUnavailable);
     const key = await response.text();
     if (connection !== current) return;
     current.key = key;
@@ -117,7 +216,7 @@ async function connect() {
     await receiveFrames(current);
   } catch (error) {
     if (connection === current) {
-      endConnection(error.name === "TimeoutError" ? "连接超时" : error.message);
+      endConnection(connectionMessage(error, copy.timeout, copy.connectionFailed));
     }
   }
 }
@@ -133,11 +232,11 @@ async function flushInput(current) {
         signal: signalFor(current, 1500),
       });
       if (!response.ok) {
-        throw new Error(response.status === 503 ? "Windows 拒绝了鼠标输入" : "输入连接已断开");
+        throw new ViewerError(response.status === 503 ? copy.inputRejected : copy.inputDisconnected);
       }
     } while (connection === current && current.queue.length);
   } catch (error) {
-    if (connection === current) endConnection(error.name === "TimeoutError" ? "输入连接超时" : error.message);
+    if (connection === current) endConnection(connectionMessage(error, copy.inputTimeout, copy.inputDisconnected));
   } finally {
     current.sending = false;
   }
@@ -153,7 +252,7 @@ function enqueue(event) {
     queue.push(event);
   }
   if (queue.length > 128) {
-    endConnection("网络过慢，输入已断开");
+    endConnection(copy.slowNetwork);
     return;
   }
   void flushInput(current);
@@ -203,14 +302,14 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
 }
 screen.addEventListener("contextmenu", (event) => event.preventDefault());
 button.addEventListener("click", () => {
-  if (connection) endConnection("已断开");
+  if (connection) endConnection(copy.disconnected);
   else void connect();
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && connection) endConnection("已暂停");
+  if (document.hidden && connection) endConnection(copy.paused);
 });
 window.addEventListener("pagehide", () => {
-  if (connection) endConnection("已暂停");
+  if (connection) endConnection(copy.paused);
 });
 new ResizeObserver(draw).observe(screen);
 if (linkKey) void connect();

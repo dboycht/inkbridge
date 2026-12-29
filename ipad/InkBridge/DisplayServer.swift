@@ -67,7 +67,7 @@ final class DisplayServer: ObservableObject {
         requested = view
         scheduleInput()
     }
-    @Published private(set) var status = "正在启动"
+    @Published private(set) var status = String(localized: "Starting")
 
     private var listener: NWListener?
     private var connection: NWConnection?
@@ -96,10 +96,10 @@ final class DisplayServer: ObservableObject {
                     guard let self, let current, self.listener === current else { return }
                     switch state {
                     case .ready:
-                        self.status = "等待 Windows USB 连接"
+                        self.status = String(localized: "Waiting for a Windows USB connection")
                     case .failed(let error):
                         self.stop()
-                        self.status = "启动失败：\(error.localizedDescription)"
+                        self.status = String(format: String(localized: "Could not start: %@"), error.localizedDescription)
                     default:
                         break
                     }
@@ -113,7 +113,7 @@ final class DisplayServer: ObservableObject {
                     }
                     self.connection = incoming
                     self.resetSample()
-                    self.status = "已连接，等待画面"
+                    self.status = String(localized: "Connected, waiting for video")
                     incoming.start(queue: .main)
                     self.lastFrame = self.clock.now
                     self.receiveFrame(from: incoming)
@@ -122,7 +122,7 @@ final class DisplayServer: ObservableObject {
             }
             current.start(queue: .main)
         } catch {
-            status = "启动失败：\(error.localizedDescription)"
+            status = String(format: String(localized: "Could not start: %@"), error.localizedDescription)
         }
     }
 
@@ -131,7 +131,7 @@ final class DisplayServer: ObservableObject {
         let current = listener
         listener = nil
         current?.cancel()
-        status = "已暂停"
+        status = String(localized: "Paused")
     }
 
     func enqueue(_ event: PencilEvent) -> Bool {
@@ -299,6 +299,6 @@ final class DisplayServer: ObservableObject {
         events.removeAll()
         image = nil
         stats = StreamStats()
-        status = "等待 Windows USB 连接"
+        status = String(localized: "Waiting for a Windows USB connection")
     }
 }

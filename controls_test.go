@@ -14,8 +14,8 @@ func TestPanelSettings(t *testing.T) {
 	c := new(usbControl)
 	updates := 0
 	c.notify = func() { updates++ }
-	c.reset("ready")
-	c.reset("ready")
+	c.reset(projectionWaiting)
+	c.reset(projectionWaiting)
 	if updates != 1 {
 		t.Fatal(updates)
 	}
