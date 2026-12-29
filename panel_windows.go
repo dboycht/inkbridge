@@ -67,21 +67,8 @@ type nativeSurface struct {
 	dc uintptr
 }
 
-func (s nativeSurface) round(b box, radius, color int) {
-	r := s.p.rect(b.X, b.Y, b.W, b.H)
-	if radius == 0 {
-		fill(s.dc, r, uintptr(color))
-		return
-	}
-	brush, _, _ := gdi32.NewProc("CreateSolidBrush").Call(rgb(uintptr(color)))
-	pen, _, _ := gdi32.NewProc("GetStockObject").Call(8) // NULL_PEN
-	oldPen, _, _ := selectObject.Call(s.dc, pen)
-	oldBrush, _, _ := selectObject.Call(s.dc, brush)
-	diameter := s.p.px(2 * radius)
-	gdi32.NewProc("RoundRect").Call(s.dc, uintptr(r.left), uintptr(r.top), uintptr(r.right), uintptr(r.bottom), diameter, diameter)
-	selectObject.Call(s.dc, oldBrush)
-	selectObject.Call(s.dc, oldPen)
-	deleteObject.Call(brush)
+func (s nativeSurface) solid(b box, color int) {
+	fill(s.dc, s.p.rect(b.X, b.Y, b.W, b.H), uintptr(color))
 }
 func (s nativeSurface) curve(color, width int, coords ...int) {
 	pts := make([]int32, len(coords))
@@ -222,18 +209,40 @@ func runPanel() {
 	p.status = p.snapshot()
 	inst, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
-	class := winClass{proc: syscall.NewCallback(p.proc), instance: inst, cursor: cursor, name: wide("InkBridgeUSBPanel")}
+	// go-winres simply embeds the application icon as RT_GROUP_ICON 1.
+	loadIcon := func(size int) uintptr {
+		icon, _, _ := user32.NewProc("LoadImageW").Call(inst, 1, 1, p.px(size), p.px(size), 0)
+		return icon
+	}
+	large, small := loadIcon(32), loadIcon(16)
+	for _, icon := range []uintptr{large, small} {
+		if icon != 0 {
+			defer user32.NewProc("DestroyIcon").Call(icon)
+		}
+	}
+	class := winClass{proc: syscall.NewCallback(p.proc), instance: inst, icon: large, cursor: cursor, name: wide("InkBridgeUSBPanel")}
 	user32.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&class)))
 	const style = 0x02ca0000 // clip children, caption, system menu, minimize
 	r := p.rect(0, 0, panelWidth, panelHeight)
 	user32.NewProc("AdjustWindowRectExForDpi").Call(uintptr(unsafe.Pointer(&r)), style, 0, 0, dpi)
-	hwnd, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(class.name)), uintptr(unsafe.Pointer(wide("InkBridge  ·  USB"))), style, 0x80000000, 0, uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0, 0, inst, 0)
+	hwnd, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(class.name)), uintptr(unsafe.Pointer(wide("InkBridge"))), style, 0x80000000, 0, uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0, 0, inst, 0)
 	fail := func() {
 		user32.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(wide("无法创建投影面板。请使用命令行版。"))), uintptr(unsafe.Pointer(wide("InkBridge"))), 16)
 	}
 	if hwnd == 0 {
 		fail()
 		return
+	}
+	// Keep the frame square on Windows 11 as well as Windows 10.
+	dwm := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+	if dwm.Find() == nil {
+		noRound := uint32(1)
+		dwm.Call(hwnd, 33, uintptr(unsafe.Pointer(&noRound)), 4)
+	}
+	for kind, icon := range []uintptr{small, large} {
+		if icon != 0 {
+			user32.NewProc("SendMessageW").Call(hwnd, 0x80, uintptr(kind), icon)
+		}
 	}
 	for _, id := range []int{30, 45, 60, 1} {
 		bounds := buttonBox(id)

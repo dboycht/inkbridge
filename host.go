@@ -24,7 +24,8 @@ const inputLease = 2 * time.Second
 //go:embed web/*
 var webFiles embed.FS
 
-//go:generate go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --manifest none --icon ipad/InkBridge/Assets.xcassets/AppIcon.appiconset/InkBridge.png --out inkbridge_icon
+//go:generate go run ./internal/appicon
+//go:generate go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --manifest none --icon out/windows-icon.png --out inkbridge_icon
 
 //go:embed version.txt
 var version string

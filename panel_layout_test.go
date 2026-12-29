@@ -12,12 +12,7 @@ func (c layoutCheck) check(b box) {
 		c.t.Fatalf("%+v outside %+v", b, c.bounds)
 	}
 }
-func (c layoutCheck) round(b box, r, color int) {
-	c.check(b)
-	if r < 0 || 2*r > min(b.W, b.H) {
-		c.t.Fatal("radius", r, b)
-	}
-}
+func (c layoutCheck) solid(b box, color int) { c.check(b) }
 func (c layoutCheck) text(b box, s string, size, weight, color, align int) {
 	c.check(b)
 	if size > b.H || s == "" {
