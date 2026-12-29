@@ -79,7 +79,10 @@ func (d *desktop) openCapture(longEdge int) error {
 		width = max(1, width*longEdge/longest)
 		height = max(1, height*longEdge/longest)
 	}
-	d.frame = image.NewRGBA(image.Rect(0, 0, width, height))
+	// USB reads the native DIB directly. Only the LAN JPEG encoder needs RGBA.
+	if longEdge > 0 {
+		d.frame = image.NewRGBA(image.Rect(0, 0, width, height))
+	}
 	d.screen, _, _ = getDC.Call(0)
 	if d.screen == 0 {
 		return fmt.Errorf("could not open the interactive desktop")

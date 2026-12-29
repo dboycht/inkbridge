@@ -2,6 +2,7 @@ import CoreGraphics
 
 struct ViewRequest: Encodable, Equatable {
     let x, y, w, h: Int
+    var limit = 60
 }
 
 struct PixelViewport {
@@ -10,14 +11,15 @@ struct PixelViewport {
     let sourceHeight: Int
     let displayScale: CGFloat
 
-    var block: CGFloat { 2 / displayScale }
+    var zoom: CGFloat = 2
+    var block: CGFloat { zoom / displayScale }
 
     func request(at origin: CGPoint) -> ViewRequest {
         let desktop = rect(at: origin)
         // Snap to whole source pixels. Keep the requested size stable
         // during pans, including at the far edge of the desktop.
-        let w = max(1, Int(ceil((bounds.width * displayScale).rounded() / 2)))
-        let h = max(1, Int(ceil((bounds.height * displayScale).rounded() / 2)))
+        let w = max(1, Int(ceil((bounds.width * displayScale).rounded() / zoom)))
+        let h = max(1, Int(ceil((bounds.height * displayScale).rounded() / zoom)))
         return ViewRequest(
             x: max(0, min(sourceWidth - w, Int(((bounds.minX - desktop.minX) / block).rounded()))),
             y: max(0, min(sourceHeight - h, Int(((bounds.minY - desktop.minY) / block).rounded()))),

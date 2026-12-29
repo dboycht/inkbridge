@@ -32,7 +32,7 @@ func TestRegionWire(t *testing.T) {
 	body := []byte(`{"events":[{"kind":"down","x":1,"y":1}],"view":{"x":1380,"y":780,"w":1180,"h":820}}`)
 	go client.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...))
 	var v viewRequest
-	events, err := readUSBInput(host, func(req viewRequest) { v = req })
+	events, err := readUSBInput(host, func(req streamRequest) { v = req.viewRequest })
 	if err != nil || len(events) != 1 || events[0].X != 1 || v != (viewRequest{1380, 780, 1180, 820}) {
 		t.Fatal(v, events, err)
 	}

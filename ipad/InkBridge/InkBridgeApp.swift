@@ -5,28 +5,36 @@ import UIKit
 struct InkBridgeApp: App {
     @Environment(\.scenePhase) private var phase
     @StateObject private var server = DisplayServer()
+    @AppStorage("ink.zoom") private var zoom = 2
+    @AppStorage("ink.limit") private var limit = 60
+    @State private var settings = false
+    @AppStorage("ink.fps") private var showFPS = false
+    @AppStorage("ink.debug") private var debug = false
 
     var body: some Scene {
         WindowGroup {
-            PencilDisplay(server: server)
+            PencilDisplay(server: server, zoom: zoom, limit: limit, editing: settings) {
+                settings = true
+            }
                 .background(.black)
+                .ignoresSafeArea()
                 .overlay {
                     if server.image == nil {
-                        VStack(spacing: 12) {
-                            Text("InkBridge").font(.largeTitle.bold())
-                            Text(server.status)
-                            Text("用 USB 连接 Windows，在电脑上运行 InkBridge 的 USB 模式。")
-                                .foregroundStyle(.secondary)
-                        }
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .padding(24)
-                        .allowsHitTesting(false)
+                        ConnectionGuide(status: server.status, zoom: zoom, limit: limit) { settings = true }
                     }
+                }
+                .overlay(alignment: .topLeading) {
+                    if server.image != nil && (showFPS || debug) {
+                        MetricsOverlay(stats: server.stats, showFPS: showFPS, debug: debug)
+                            .padding(14).allowsHitTesting(false)
+                    }
+                }
+                .sheet(isPresented: $settings) {
+                    ProjectionSettings(server: server, zoom: $zoom, limit: $limit, showFPS: $showFPS, debug: $debug)
+                        .presentationDetents([.large])
                 }
                 .persistentSystemOverlays(server.image == nil ? .visible : .hidden)
                 .statusBarHidden(server.image != nil)
-                .ignoresSafeArea()
                 .onChange(of: phase, initial: true) {
                     UIApplication.shared.isIdleTimerDisabled = phase == .active
                     if phase == .active {
@@ -41,6 +49,9 @@ struct InkBridgeApp: App {
 
 private struct PencilDisplay: UIViewRepresentable {
     @ObservedObject var server: DisplayServer
+    let zoom, limit: Int
+    let editing: Bool
+    let reveal: () -> Void
 
     func makeUIView(context: Context) -> PencilView {
         let view = PencilView()
@@ -50,11 +61,32 @@ private struct PencilDisplay: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PencilView, context: Context) {
+        view.reveal = reveal
+        view.configure(zoom: CGFloat(zoom), limit: limit, editing: editing)
         view.image = server.image
     }
 }
 
 private final class PencilView: UIView {
+    var reveal: (() -> Void)?
+    private var zoom: CGFloat = 2
+    private var limit = 60
+
+    func configure(zoom: CGFloat, limit: Int, editing: Bool) {
+        if editing || self.zoom != zoom { cancelStroke() }
+        if self.zoom != zoom, let viewport, image != nil {
+            let old = viewport.alignedRect(at: origin)
+            let ratio = zoom / self.zoom
+            origin = CGPoint(x: bounds.midX - (bounds.midX - old.minX) * ratio,
+                             y: bounds.midY - (bounds.midY - old.minY) * ratio)
+        }
+        self.zoom = zoom
+        self.limit = limit
+    }
+
+    @objc private func showSettings() {
+        if pencil == nil { reveal?() }
+    }
     var request: ((ViewRequest) -> Void)?
     var send: ((PencilEvent) -> Bool)?
     private var pencil: UITouch?
@@ -94,6 +126,11 @@ private final class PencilView: UIView {
         pan.maximumNumberOfTouches = 1
         pan.cancelsTouchesInView = false
         addGestureRecognizer(pan)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(showSettings))
+        tap.require(toFail: pan)
+        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        tap.cancelsTouchesInView = false
+        addGestureRecognizer(tap)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -102,7 +139,7 @@ private final class PencilView: UIView {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         return PixelViewport(
             bounds: bounds, sourceWidth: Int(sourceSize.width), sourceHeight: Int(sourceSize.height),
-            displayScale: window?.screen.nativeScale ?? traitCollection.displayScale
+            displayScale: window?.screen.nativeScale ?? traitCollection.displayScale, zoom: zoom
         )
     }
 
@@ -118,7 +155,9 @@ private final class PencilView: UIView {
     private func positionPixels() {
         guard let viewport else { return }
         if image != nil { origin = viewport.clamp(origin) }
-        request?(viewport.request(at: origin))
+        var view = viewport.request(at: origin)
+        view.limit = limit
+        request?(view)
         guard let image else { return }
         let desktop = viewport.alignedRect(at: origin)
         CATransaction.begin()

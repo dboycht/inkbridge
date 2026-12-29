@@ -11,6 +11,7 @@ struct PencilEvent: Encodable {
 }
 
 struct RegionFrame {
+    let limit: Int?
     let desktop: CGSize
     let offset: CGPoint
     let pixels: CGImage
@@ -21,9 +22,43 @@ private struct InputBatch: Encodable {
     let events: [PencilEvent]
 }
 
+struct StreamStats {
+    var fps = 0.0
+    var received = 0.0
+    var mib = 0.0
+    var decodeMS = 0.0
+    var skipped = 0
+    var region = "—"
+    var desktop = "—"
+}
+
 @MainActor
 final class DisplayServer: ObservableObject {
     @Published private(set) var image: RegionFrame?
+    @Published private(set) var stats = StreamStats()
+    private var sampleStart = CACurrentMediaTime()
+    private var decoded = 0, received = 0, bytes = 0, skipped = 0
+    private var decodeSeconds = 0.0
+
+    private func resetSample() {
+        decoded = 0
+        received = 0
+        bytes = 0
+        skipped = 0
+        decodeSeconds = 0
+        sampleStart = CACurrentMediaTime()
+    }
+
+    private func sample() {
+        let elapsed = CACurrentMediaTime() - sampleStart
+        guard elapsed >= 1, let image else { return }
+        stats = StreamStats(fps: Double(decoded) / elapsed, received: Double(received) / elapsed,
+                            mib: Double(bytes) / elapsed / 1048576,
+                            decodeMS: decodeSeconds * 1000 / Double(max(1, decoded)), skipped: skipped,
+                            region: "\(image.pixels.width) × \(image.pixels.height)  @ \(Int(image.offset.x)), \(Int(image.offset.y))",
+                            desktop: "\(Int(image.desktop.width)) × \(Int(image.desktop.height))")
+        resetSample()
+    }
     private var requested: ViewRequest?
     private var sent: ViewRequest?
 
@@ -77,6 +112,7 @@ final class DisplayServer: ObservableObject {
                         return
                     }
                     self.connection = incoming
+                    self.resetSample()
                     self.status = "已连接，等待画面"
                     incoming.start(queue: .main)
                     self.lastFrame = self.clock.now
@@ -121,6 +157,9 @@ final class DisplayServer: ObservableObject {
             self.receive(size, from: active) { [weak self, weak active] frame in
                 guard let self, let active else { return }
                 self.lastFrame = self.clock.now
+                self.received += 1
+                self.bytes += frame.count
+                if self.pendingFrame != nil { self.skipped += 1 }
                 self.pendingFrame = (active, frame)
                 self.decodeLatest()
                 self.receiveFrame(from: active)
@@ -145,7 +184,9 @@ final class DisplayServer: ObservableObject {
     private func decodeLatest() {
         guard !decoding, let (active, packet) = pendingFrame else { return }
         pendingFrame = nil
-        guard packet.count > 20, packet.prefix(4) == Data("ROI1".utf8) else {
+        let settings = packet.prefix(4) == Data("ROI2".utf8)
+        let header = settings ? 24 : 20
+        guard packet.count > header, settings || packet.prefix(4) == Data("ROI1".utf8) else {
             disconnect(active)
             return
         }
@@ -153,22 +194,27 @@ final class DisplayServer: ObservableObject {
             packet.dropFirst(offset).prefix(4).reduce(0) { ($0 << 8) | Int($1) }
         }
         let w = field(4), h = field(8), x = field(12), y = field(16)
+        let limit = settings ? field(20) : nil
         guard w <= 65535, h <= 65535, x < w, y < h else {
             disconnect(active)
             return
         }
         decoding = true
         decoder.async { [weak self, weak active] in
-            let pixels = packet.dropFirst(20)
+            let pixels = packet.dropFirst(header)
+            let started = CACurrentMediaTime()
             let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
             let source = CGImageSourceCreateWithData(pixels as CFData, nil)
             let frame = source.flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+            let duration = CACurrentMediaTime() - started
             Task { @MainActor in
                 guard let self else { return }
                 self.decoding = false
                 if let active, self.connection === active {
                     if let frame, frame.width <= w - x, frame.height <= h - y {
-                        self.image = RegionFrame(desktop: CGSize(width: w, height: h),
+                        self.decoded += 1
+                        self.decodeSeconds += duration
+                        self.image = RegionFrame(limit: limit, desktop: CGSize(width: w, height: h),
                                                  offset: CGPoint(x: x, y: y), pixels: frame)
                     } else {
                         self.disconnect(active)
@@ -193,6 +239,7 @@ final class DisplayServer: ObservableObject {
                     self.disconnect(active)
                     return
                 }
+                self.sample()
                 self.sendInput(to: active, heartbeatOnly: true)
             }
         }
@@ -251,6 +298,7 @@ final class DisplayServer: ObservableObject {
         active.cancel()
         events.removeAll()
         image = nil
+        stats = StreamStats()
         status = "等待 Windows USB 连接"
     }
 }

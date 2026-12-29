@@ -26,7 +26,7 @@ func writeUSBFrame(conn net.Conn, packet []byte) error {
 	return err
 }
 
-func readUSBInput(conn net.Conn, deliver ...func(viewRequest)) ([]inputEvent, error) {
+func readUSBInput(conn net.Conn, deliver ...func(streamRequest)) ([]inputEvent, error) {
 	if err := conn.SetReadDeadline(time.Now().Add(inputLease)); err != nil {
 		return nil, err
 	}
@@ -43,13 +43,13 @@ func readUSBInput(conn net.Conn, deliver ...func(viewRequest)) ([]inputEvent, er
 		return nil, err
 	}
 	var events []inputEvent
-	var view viewRequest
+	var view streamRequest
 	if body[0] == '{' {
 		var batch struct {
-			View   viewRequest
+			View   streamRequest
 			Events []inputEvent
 		}
-		if json.Unmarshal(body, &batch) != nil || !batch.View.valid() {
+		if json.Unmarshal(body, &batch) != nil || !batch.View.valid() || (batch.View.Limit != 0 && !validLimit(batch.View.Limit)) {
 			return nil, fmt.Errorf("invalid viewport")
 		}
 		events, view = batch.Events, batch.View
@@ -70,10 +70,10 @@ func readUSBInput(conn net.Conn, deliver ...func(viewRequest)) ([]inputEvent, er
 	return events, nil
 }
 
-func receiveUSBInput(conn net.Conn, session *inputSession, key string, views chan viewRequest) error {
-	var previous viewRequest
+func receiveUSBInput(conn net.Conn, session *inputSession, key string, views chan streamRequest) error {
+	var previous streamRequest
 	first := true
-	deliver := func(v viewRequest) {
+	deliver := func(v streamRequest) {
 		if first || previous != v {
 			first = false
 			previous = v

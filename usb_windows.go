@@ -17,22 +17,36 @@ import (
 func runUSB(fps int) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	if ok, _, err := setDPI.Call(^uintptr(3)); ok == 0 {
 		return fmt.Errorf("set per-monitor DPI awareness: %w", err)
 	}
-	fmt.Printf("InkBridge %s | USB 2x pixel viewport | native pixels, lossless PNG | up to %d fps\n", strings.TrimSpace(version), fps)
+	fmt.Printf("InkBridge %s | USB pixel viewport | native pixels, lossless PNG | up to %d fps\n", strings.TrimSpace(version), fps)
 	fmt.Println("Open the updated InkBridge iPad app. Ctrl+C stops sharing.")
+	control := new(usbControl)
+	control.limit.Store(int32(fps))
+	return serveUSB(ctx, control)
+}
+
+func serveUSB(ctx context.Context, control *usbControl) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	lastMessage := ""
 	for ctx.Err() == nil {
 		conn, err := usbmux.Connect(ctx, usbmux.DialService, 48768)
 		if err == nil {
 			lastMessage = ""
-			err = streamUSB(ctx, conn, fps)
+			control.reset("正在连接")
+			err = streamUSB(ctx, conn, control)
 		}
 		if err != nil && ctx.Err() == nil && err.Error() != lastMessage {
 			lastMessage = err.Error()
+			control.reset("等待 iPad")
+			control.change(func(s *usbStatus) {
+				s.detail = "请连接数据线并打开 iPad 上的 InkBridge"
+				if strings.Contains(lastMessage, "Apple Mobile Device Service") {
+					s.detail = "请安装 Apple Devices 并检查设备服务"
+				}
+			})
 			fmt.Printf("USB unavailable: %s. Retrying automatically.\n", lastMessage)
 		}
 		timer := time.NewTimer(time.Second)
@@ -45,7 +59,7 @@ func runUSB(fps int) error {
 	return nil
 }
 
-func streamUSB(ctx context.Context, conn net.Conn, fps int) error {
+func streamUSB(ctx context.Context, conn net.Conn, control *usbControl) error {
 	defer conn.Close()
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopClose()
@@ -60,7 +74,7 @@ func streamUSB(ctx context.Context, conn net.Conn, fps int) error {
 		return err
 	}
 	inputDone := make(chan error, 1)
-	views := make(chan viewRequest, 1)
+	views := make(chan streamRequest, 1)
 	go func() {
 		defer close(views)
 		err := receiveUSBInput(conn, &session, key, views)
@@ -68,7 +82,7 @@ func streamUSB(ctx context.Context, conn net.Conn, fps int) error {
 		inputDone <- err
 	}()
 	fmt.Printf("USB connected | primary %dx%d\n", screen.width, screen.height)
-	frameErr := sendUSBVideo(ctx, conn, screen, fps, views)
+	frameErr := sendUSBVideo(ctx, conn, screen, control, views)
 	_ = conn.Close()
 	inputErr := <-inputDone
 	if err := session.close(); err != nil {
@@ -87,7 +101,7 @@ func streamUSB(ctx context.Context, conn net.Conn, fps int) error {
 	return inputErr
 }
 
-func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, views <-chan viewRequest) error {
+func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, control *usbControl, views <-chan streamRequest) error {
 	view, ok := <-views
 	if !ok {
 		return nil
@@ -99,6 +113,12 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, 
 		fmt.Println("DXGI D3D11 region capture enabled")
 	}
 	source := regionCapture{gpu: gpu}
+	fps := control.effective(view.Limit)
+	control.change(func(s *usbStatus) {
+		if gpu != nil {
+			s.device = gpu.adapter
+		}
+	})
 	defer source.close()
 	ticker := time.NewTicker(time.Second / time.Duration(fps))
 	defer ticker.Stop()
@@ -121,6 +141,17 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, 
 			default:
 			}
 			r := view.region(screen.width, screen.height)
+			next := control.effective(view.Limit)
+			if next != fps {
+				fps = next
+				ticker.Reset(time.Second / time.Duration(fps))
+				lastSend = time.Time{}
+				lastReport = time.Now()
+				captures, frames, changed, size = 0, 0, 0, 0
+				capture, encode, write = 0, 0, 0
+				activeTimes = activeTimes[:0]
+				control.change(func(s *usbStatus) { s.rate = "" })
+			}
 			moved := source.last != r
 			if encoder == nil || encoder.width != r.Dx() || encoder.height != r.Dy() {
 				encoder = newBandEncoder(r.Dx(), r.Dy())
@@ -142,11 +173,26 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, 
 			encode += ready.Sub(captured)
 			// Keep the viewer's three-second watchdog alive on static desktops.
 			if moved || n > 0 || ready.Sub(lastSend) >= 500*time.Millisecond {
-				packet := encoder.videoPacket(screen.width, screen.height, r, view.W > 0)
+				negotiated := 0
+				if view.Limit > 0 {
+					negotiated = fps
+				}
+				packet := encoder.settingsPacket(screen.width, screen.height, r, view.W > 0, negotiated)
 				if err := writeUSBFrame(conn, packet); err != nil {
 					return fmt.Errorf("send USB video: %w", err)
 				}
 				lastSend = time.Now()
+				if frames == 0 || moved {
+					control.change(func(s *usbStatus) {
+						s.state = "投影中"
+						s.region = fmt.Sprintf("%d × %d", r.Dx(), r.Dy())
+						s.backend = "GDI"
+						if source.gpu != nil {
+							s.backend = "DXGI · D3D11"
+						}
+						s.detail = fmt.Sprintf("生效上限 %d fps   ·   无损 PNG", fps)
+					})
+				}
 				if moved || n > 0 {
 					activeTimes = append(activeTimes, lastSend.Sub(start))
 				}
@@ -157,6 +203,7 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, 
 			}
 			now := time.Now()
 			if elapsed := now.Sub(lastReport).Seconds(); elapsed >= 5 {
+				control.change(func(s *usbStatus) { s.rate = fmt.Sprintf("%.1f fps", float64(frames)/elapsed) })
 				ms := func(d time.Duration, count int) float64 {
 					return float64(d) / float64(time.Millisecond) / float64(max(1, count))
 				}
