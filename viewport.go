@@ -18,10 +18,18 @@ func (v viewRequest) region(w, h int) image.Rectangle {
 	x, y := min(v.X, w-dx), min(v.Y, h-dy)
 	return image.Rect(x, y, x+dx, y+dy)
 }
-func wrapRegion(buf, packet []byte, w, h int, r image.Rectangle) []byte {
-	buf = append(buf[:0], 0, 0, 0, 0, 'R', 'O', 'I', '1')
-	for _, v := range []int{w, h, r.Min.X, r.Min.Y} {
-		buf = binary.BigEndian.AppendUint32(buf, uint32(v))
+
+const regionHeader = 24
+
+// Reserve both wire formats in the same buffer. Update the origin even
+// when a pan across a solid background reuses the previous PNG.
+func (e *bandEncoder) videoPacket(w, h int, r image.Rectangle, roi bool) []byte {
+	if !roi {
+		return e.packet[regionHeader-4:]
 	}
-	return append(buf, packet[4:]...)
+	copy(e.packet[4:8], "ROI1")
+	for i, v := range [...]int{w, h, r.Min.X, r.Min.Y} {
+		binary.BigEndian.PutUint32(e.packet[8+i*4:], uint32(v))
+	}
+	return e.packet
 }

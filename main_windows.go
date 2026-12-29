@@ -19,7 +19,7 @@ func main() {
 	port := flag.Int("port", 8765, "LAN port for the iPad viewer")
 	usb := flag.Bool("usb", false, "share the primary display over USB to the InkBridge iPad app")
 	gpuCheck := flag.Bool("gpu-check", false, "test primary GPU region readback without saving pixels")
-	usbFPS := flag.Int("usb-fps", 45, "maximum USB frames per second")
+	usbFPS := flag.Int("usb-fps", 60, "maximum USB frames per second")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		fmt.Fprintln(os.Stderr, "Port must be between 1 and 65535.")

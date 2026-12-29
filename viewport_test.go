@@ -37,8 +37,8 @@ func TestRegionWire(t *testing.T) {
 		t.Fatal(v, events, err)
 	}
 	enc := newBandEncoder(v.W, v.H)
-	data, _ := enc.encode(make([]byte, v.W*v.H*4))
-	msg := wrapRegion(nil, data, 2560, 1600, v.region(2560, 1600))
+	enc.update(make([]byte, v.W*v.H*4), v.W*4)
+	msg := enc.videoPacket(2560, 1600, v.region(2560, 1600), true)
 	if string(msg[4:8]) != "ROI1" {
 		t.Fatal("missing header")
 	}
@@ -56,6 +56,42 @@ func TestInvalidRegion(t *testing.T) {
 	for _, v := range []viewRequest{{0, 0, 0, 1}, {-1, 0, 1, 2}, {1, 0, 1, 65536}, {0, -1, 1, 1}} {
 		if v.valid() {
 			t.Fatal(v)
+		}
+	}
+}
+
+func TestStridedViewportAndIdlePan(t *testing.T) {
+	const w, h, stride = 19, 35, 128
+	src := make([]byte, stride*h)
+	e := newBandEncoder(w, h)
+	if e.update(src, stride) != 2 {
+		t.Fatal("initial frame")
+	}
+	src[w*4] = 255
+	if e.update(src, stride) != 0 {
+		t.Fatal("encoded offscreen pixel")
+	}
+	src[(h-1)*stride+(w-1)*4+2] = 201
+	if e.update(src, stride) != 1 {
+		t.Fatal("missed last row")
+	}
+	region := image.Rect(0, 0, w, h)
+	first := e.videoPacket(32, 64, region, true)
+	if allocs := testing.AllocsPerRun(50, func() { e.update(nil, stride) }); allocs != 0 {
+		t.Fatal("idle allocations", allocs)
+	}
+	next := e.videoPacket(32, 64, region.Add(image.Pt(7, 8)), true)
+	if &first[0] != &next[0] || binary.BigEndian.Uint32(next[16:]) != 7 || binary.BigEndian.Uint32(next[20:]) != 8 {
+		t.Fatal("stale region header")
+	}
+	for _, payload := range [][]byte{next[24:], e.videoPacket(w, h, region, false)[4:]} {
+		frame, err := png.Decode(bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		red, _, _, _ := frame.At(w-1, h-1).RGBA()
+		if red>>8 != 201 {
+			t.Fatal("wrong edge pixel")
 		}
 	}
 }

@@ -90,20 +90,36 @@ func pngChunk(out []byte, name string, body []byte) []byte {
 // Input is the native top-down BGRX DIB. Output includes space for the
 // USB length prefix and remains valid until the next encode.
 func (e *bandEncoder) encode(pixels []byte) ([]byte, int) {
+	n := e.update(pixels, e.width*4)
+	return e.packet[regionHeader-4:], n
+}
+
+// Only compare the visible bytes of each desktop row. No intermediate
+// packed frame is needed, even when the DIB is wider than the viewport.
+func (e *bandEncoder) update(pixels []byte, stride int) int {
+	if pixels == nil && len(e.packet) > 0 {
+		return 0
+	}
 	jobs := make(chan int, len(e.bands))
-	span := e.width * 4 * bandRows
+	row := e.width * 4
+	span := row * bandRows
 	for i := range e.bands {
-		lo, hi := i*span, min((i+1)*span, len(pixels))
-		prev := e.previous[lo:hi]
-		if e.bands[i].size == 0 || !bytes.Equal(prev, pixels[lo:hi]) {
-			copy(prev, pixels[lo:hi])
+		dirty := e.bands[i].size == 0
+		for y := i * bandRows; y < min((i+1)*bandRows, e.height); y++ {
+			prev, src := e.previous[y*row:][:row], pixels[y*stride:][:row]
+			if !bytes.Equal(prev, src) {
+				copy(prev, src)
+				dirty = true
+			}
+		}
+		if dirty {
 			jobs <- i
 		}
 	}
 	close(jobs)
 	changed := len(jobs)
 	if changed == 0 {
-		return e.packet, 0
+		return 0
 	}
 	var wg sync.WaitGroup
 	for k := 0; k < min(changed, len(e.workers)); k++ {
@@ -111,12 +127,12 @@ func (e *bandEncoder) encode(pixels []byte) ([]byte, int) {
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				e.workers[k].compress(&e.bands[i], e.previous[i*span:min((i+1)*span, len(pixels))], e.width)
+				e.workers[k].compress(&e.bands[i], e.previous[i*span:min((i+1)*span, len(e.previous))], e.width)
 			}
 		}()
 	}
 	wg.Wait()
-	out := append(e.packet[:0], 0, 0, 0, 0)
+	out := append(e.packet[:0], make([]byte, regionHeader)...)
 	out = append(out, "\x89PNG\r\n\x1a\n"...)
 	var hdr [13]byte
 	binary.BigEndian.PutUint32(hdr[:], uint32(e.width))
@@ -133,5 +149,5 @@ func (e *bandEncoder) encode(pixels []byte) ([]byte, int) {
 	// Final empty, uncompressed DEFLATE block and zlib trailer.
 	out = pngChunk(out, "IDAT", binary.BigEndian.AppendUint32([]byte{1, 0, 0, 255, 255}, sum))
 	e.packet = pngChunk(out, "IEND", nil)
-	return e.packet, changed
+	return changed
 }

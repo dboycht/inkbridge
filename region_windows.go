@@ -7,9 +7,9 @@ import (
 )
 
 type regionCapture struct {
-	gpu    *duplication
-	last   image.Rectangle
-	packed []byte
+	gpu   *duplication
+	last  image.Rectangle
+	fresh bool
 }
 
 func (c *regionCapture) close() {
@@ -20,6 +20,7 @@ func (c *regionCapture) close() {
 }
 
 func (c *regionCapture) capture(d *desktop, r image.Rectangle) error {
+	c.fresh = false
 	w, _, _ := metrics.Call(0)
 	h, _, _ := metrics.Call(1)
 	if int(w) != d.width || int(h) != d.height {
@@ -47,15 +48,7 @@ func (c *regionCapture) capture(d *desktop, r image.Rectangle) error {
 		d.drawCursorAt(d.width, d.height, r.Min)
 	}
 	flushGDI.Call()
-	row := r.Dx() * 4
-	length := row * r.Dy()
-	if cap(c.packed) < length {
-		c.packed = make([]byte, length)
-	}
-	c.packed = c.packed[:length]
-	for y := 0; y < r.Dy(); y++ {
-		copy(c.packed[y*row:][:row], d.pixels[y*d.width*4:][:row])
-	}
+	c.fresh = true
 	c.last = r
 	return nil
 }

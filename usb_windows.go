@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,7 +100,6 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, 
 	}
 	source := regionCapture{gpu: gpu}
 	defer source.close()
-	var wrapped []byte
 	ticker := time.NewTicker(time.Second / time.Duration(fps))
 	defer ticker.Stop()
 	var encoder *bandEncoder
@@ -107,6 +107,7 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, 
 	var lastSend time.Time
 	var captures, frames, changed, size int
 	var capture, encode, write time.Duration
+	activeTimes := make([]time.Duration, 0, 6*fps)
 	for {
 		select {
 		case <-ctx.Done():
@@ -130,21 +131,25 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, 
 				return err
 			}
 			captured := time.Now()
-			packet, n := encoder.encode(source.packed)
+			var pixels []byte
+			if source.fresh {
+				pixels = screen.pixels
+			}
+			n := encoder.update(pixels, screen.width*4)
 			ready := time.Now()
 			captures++
 			capture += captured.Sub(start)
 			encode += ready.Sub(captured)
 			// Keep the viewer's three-second watchdog alive on static desktops.
 			if moved || n > 0 || ready.Sub(lastSend) >= 500*time.Millisecond {
-				if view.W > 0 {
-					wrapped = wrapRegion(wrapped, packet, screen.width, screen.height, r)
-					packet = wrapped
-				}
+				packet := encoder.videoPacket(screen.width, screen.height, r, view.W > 0)
 				if err := writeUSBFrame(conn, packet); err != nil {
 					return fmt.Errorf("send USB video: %w", err)
 				}
 				lastSend = time.Now()
+				if moved || n > 0 {
+					activeTimes = append(activeTimes, lastSend.Sub(start))
+				}
 				write += lastSend.Sub(ready)
 				frames++
 				changed += n
@@ -156,6 +161,12 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, 
 					return float64(d) / float64(time.Millisecond) / float64(max(1, count))
 				}
 				fmt.Printf("USB send rate: %.1f fps | scan %.1f fps | capture %.2f ms | encode %.2f ms | write %.2f ms | %.0f KiB/frame | changed %.1f/%d bands\n", float64(frames)/elapsed, float64(captures)/elapsed, ms(capture, captures), ms(encode, captures), ms(write, frames), float64(size)/1024/float64(max(1, frames)), float64(changed)/float64(max(1, frames)), len(encoder.bands))
+				if len(activeTimes) > 0 {
+					slices.Sort(activeTimes)
+					p95 := activeTimes[(len(activeTimes)*95-1)/100]
+					fmt.Printf("Active host capture-to-write: p95 %.2f ms | max %.2f ms | %d frames\n", ms(p95, 1), ms(activeTimes[len(activeTimes)-1], 1), len(activeTimes))
+					activeTimes = activeTimes[:0]
+				}
 				lastReport = now
 				captures, frames, changed, size = 0, 0, 0, 0
 				capture, encode, write = 0, 0, 0

@@ -77,7 +77,7 @@ func BenchmarkUSB(b *testing.B) {
 				}
 				e.encode(frame.Pix)
 			}
-			b.ReportMetric(float64(len(e.packet)), "bytes/frame")
+			b.ReportMetric(float64(len(e.packet)-regionHeader+4), "bytes/frame")
 		})
 	}
 }
