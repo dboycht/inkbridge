@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 type layoutCheck struct {
 	t      *testing.T
@@ -32,11 +36,22 @@ func TestPanelLayout(t *testing.T) {
 	for _, copy := range []*panelStrings{&panelEnglish, &panelSimplifiedChinese, &panelTraditionalChinese} {
 		for _, state := range []projectionState{projectionIdle, projectionConnecting, projectionWaiting, projectionActive} {
 			paintPanel(check, usbStatus{state: state, effectiveFPS: 60}, false, copy)
-			for _, id := range []int{1, 30, 45, 60} {
+			ids := []int{1, 2, 3, 30, 45, 60}
+			for i, id := range ids {
 				b := buttonBox(id)
 				check.check(b)
+				for _, other := range ids[i+1:] {
+					ob := buttonBox(other)
+					if b.X < ob.X+ob.W && ob.X < b.X+b.W && b.Y < ob.Y+ob.H && ob.Y < b.Y+b.H {
+						t.Fatalf("buttons overlap: %d %+v and %d %+v", id, b, other, ob)
+					}
+				}
 				for _, limit := range []int{30, 45, 60} {
-					paintChoice(layoutCheck{t, b}, id, limit, state != projectionIdle, false, copy)
+					label := buttonLabel(id, state != projectionIdle, copy)
+					if id == 2 {
+						label = languageChoiceLabel(langSystem, copy)
+					}
+					paintButtonWithLabel(layoutCheck{t, b}, id, limit, state != projectionIdle, false, label)
 				}
 			}
 		}
@@ -58,6 +73,56 @@ func TestPanelLanguage(t *testing.T) {
 	} {
 		if got := panelStringsForLanguage(id); got != want {
 			t.Errorf("language %#04x: got %q, want %q", id, got.title, want.title)
+		}
+	}
+}
+
+func TestPanelLanguageChoiceAndPersistence(t *testing.T) {
+	seen := map[int]bool{}
+	c := langSystem
+	for i := 0; i < langChoiceCount; i++ {
+		c = nextLanguageChoice(c)
+		if seen[c] {
+			t.Fatal("cycle repeated early", c)
+		}
+		seen[c] = true
+	}
+	if c != langSystem || nextLanguageChoice(-1) != langSystem {
+		t.Fatal("cycle wrap")
+	}
+	if panelStringsForChoice(langSimplified, 0x0409) != &panelSimplifiedChinese ||
+		panelStringsForChoice(langTraditional, 0x0804) != &panelTraditionalChinese ||
+		panelStringsForChoice(langEnglish, 0x0804) != &panelEnglish ||
+		panelStringsForChoice(langSystem, 0x0404) != &panelTraditionalChinese {
+		t.Fatal("choice mapping")
+	}
+	path := filepath.Join(t.TempDir(), "prefs", "language.txt")
+	if readLanguageChoice(path) != langSystem {
+		t.Fatal("default choice must follow system")
+	}
+	for choice := 0; choice < langChoiceCount; choice++ {
+		if err := saveLanguageChoice(path, choice); err != nil {
+			t.Fatal(err)
+		}
+		if got := readLanguageChoice(path); got != choice {
+			t.Fatalf("saved %d, read %d", choice, got)
+		}
+	}
+	if saveLanguageChoice(path, 99) == nil || saveLanguageChoice("", 1) == nil {
+		t.Fatal("invalid choice accepted")
+	}
+}
+
+func TestPanelAboutText(t *testing.T) {
+	for _, copy := range []*panelStrings{&panelEnglish, &panelSimplifiedChinese, &panelTraditionalChinese} {
+		txt := aboutText(copy)
+		for _, want := range []string{"Mizuki", "MIT License", "https://github.com/dboycht/inkbridge", copy.aboutVersion, copy.aboutAuthor, copy.aboutLicense, copy.aboutRepo} {
+			if !strings.Contains(txt, want) {
+				t.Fatalf("about text missing %q: %s", want, txt)
+			}
+		}
+		if v := strings.TrimSpace(version); v != "" && !strings.Contains(txt, v) {
+			t.Fatalf("about text missing version %q: %s", v, txt)
 		}
 	}
 }

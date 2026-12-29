@@ -43,14 +43,18 @@ func rgb(v uintptr) uintptr { return v>>16 | (v & 0xff00) | (v&255)<<16 }
 
 type panel struct {
 	usbControl
-	dpi     int
-	copy    *panelStrings
-	path    string
-	cancel  context.CancelFunc
-	done    chan error
-	status  usbStatus
-	unsaved bool
-	buttons map[int]uintptr
+	dpi         int
+	copy        *panelStrings
+	path        string
+	langPath    string
+	langID      uint16
+	langChoice  int
+	langUnsaved bool
+	cancel      context.CancelFunc
+	done        chan error
+	status      usbStatus
+	unsaved     bool
+	buttons     map[int]uintptr
 }
 
 func (p *panel) px(n int) uintptr { return uintptr((n*p.dpi + 48) / 96) }
@@ -98,27 +102,37 @@ func (s nativeSurface) text(b box, t string, size, weight, color, align int) {
 }
 func (p *panel) paint(dc uintptr) {
 	// Compose once per state change, then blit without flashing the background.
+	unsaved := p.unsaved || p.langUnsaved
 	mem, _, _ := createDC.Call(dc)
 	if mem == 0 {
-		paintPanel(nativeSurface{p, dc}, p.status, p.unsaved, p.copy)
+		paintPanel(nativeSurface{p, dc}, p.status, unsaved, p.copy)
 		return
 	}
 	defer deleteDC.Call(mem)
 	w, h := p.px(panelWidth), p.px(panelHeight)
 	bmp, _, _ := gdi32.NewProc("CreateCompatibleBitmap").Call(dc, w, h)
 	if bmp == 0 {
-		paintPanel(nativeSurface{p, dc}, p.status, p.unsaved, p.copy)
+		paintPanel(nativeSurface{p, dc}, p.status, unsaved, p.copy)
 		return
 	}
 	old, _, _ := selectObject.Call(mem, bmp)
-	paintPanel(nativeSurface{p, mem}, p.status, p.unsaved, p.copy)
+	paintPanel(nativeSurface{p, mem}, p.status, unsaved, p.copy)
 	bitBlt.Call(dc, 0, 0, w, h, mem, 0, 0, 0x00cc0020)
 	selectObject.Call(mem, old)
 	deleteObject.Call(bmp)
 }
-func (p *panel) label(id int) string { return buttonLabel(id, p.cancel != nil, p.copy) }
+func (p *panel) label(id int) string {
+	switch id {
+	case 2:
+		return languageChoiceLabel(p.langChoice, p.copy)
+	case 3:
+		return p.copy.aboutButton
+	default:
+		return buttonLabel(id, p.cancel != nil, p.copy)
+	}
+}
 func (p *panel) drawButton(b *buttonDraw) {
-	paintChoice(nativeSurface{p, b.dc}, int(b.id), int(p.limit.Load()), p.cancel != nil, b.state&1 != 0, p.copy)
+	paintButtonWithLabel(nativeSurface{p, b.dc}, int(b.id), int(p.limit.Load()), p.cancel != nil, b.state&1 != 0, p.label(int(b.id)))
 	if b.state&16 != 0 {
 		r := b.rect
 		r.left += 4
@@ -141,9 +155,7 @@ func (p *panel) refresh(hwnd uintptr) {
 	p.status = p.snapshot()
 	invalidate.Call(hwnd, 0, 0)
 	for id, b := range p.buttons {
-		if id == 1 {
-			user32.NewProc("SetWindowTextW").Call(b, uintptr(unsafe.Pointer(wide(p.label(id)))))
-		}
+		user32.NewProc("SetWindowTextW").Call(b, uintptr(unsafe.Pointer(wide(p.label(id)))))
 		invalidate.Call(b, 0, 0)
 	}
 }
@@ -164,6 +176,13 @@ func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				p.reset(projectionWaiting)
 				go func() { p.done <- serveUSB(ctx, &p.usbControl) }()
 			}
+		} else if id == 2 {
+			p.langChoice = nextLanguageChoice(p.langChoice)
+			p.copy = panelStringsForChoice(p.langChoice, p.langID)
+			p.langUnsaved = saveLanguageChoice(p.langPath, p.langChoice) != nil
+		} else if id == 3 {
+			user32.NewProc("MessageBoxW").Call(hwnd, uintptr(unsafe.Pointer(wide(aboutText(p.copy)))), uintptr(unsafe.Pointer(wide(p.copy.aboutTitle))), 0x10040)
+			return 0
 		} else if validLimit(id) {
 			p.limit.Store(int32(id))
 			p.unsaved = saveLimit(p.path, id) != nil
@@ -205,7 +224,16 @@ func runPanel() {
 	setDPI.Call(^uintptr(3))
 	dpi, _, _ := user32.NewProc("GetDpiForSystem").Call()
 	languageID, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage").Call()
-	p := &panel{dpi: int(dpi), copy: panelStringsForLanguage(uint16(languageID)), buttons: make(map[int]uintptr)}
+	langID := uint16(languageID)
+	langPath := ""
+	if root, err := os.UserConfigDir(); err == nil {
+		langPath = filepath.Join(root, "InkBridge", "language.txt")
+	}
+	langChoice := readLanguageChoice(langPath)
+	if override := os.Getenv("INKBRIDGE_LANG"); override != "" {
+		langChoice = parseLanguageToken(override)
+	}
+	p := &panel{dpi: int(dpi), copy: panelStringsForChoice(langChoice, langID), langPath: langPath, langID: langID, langChoice: langChoice, buttons: make(map[int]uintptr)}
 	if root, err := os.UserConfigDir(); err == nil {
 		p.path = filepath.Join(root, "InkBridge", "usb-fps.txt")
 	}
@@ -249,7 +277,7 @@ func runPanel() {
 			user32.NewProc("SendMessageW").Call(hwnd, 0x80, uintptr(kind), icon)
 		}
 	}
-	for _, id := range []int{30, 45, 60, 1} {
+	for _, id := range []int{30, 45, 60, 2, 3, 1} {
 		bounds := buttonBox(id)
 		x, y, width, height := bounds.X, bounds.Y, bounds.W, bounds.H
 		b, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(wide("BUTTON"))), uintptr(unsafe.Pointer(wide(p.label(id)))), 0x5001000b, p.px(x), p.px(y), p.px(width), p.px(height), hwnd, uintptr(id), inst, 0)

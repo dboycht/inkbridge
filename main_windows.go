@@ -23,7 +23,12 @@ func main() {
 	usb := flag.Bool("usb", false, "share the primary display over USB to the InkBridge iPad app")
 	gpuCheck := flag.Bool("gpu-check", false, "test primary GPU region readback without saving pixels")
 	usbFPS := flag.Int("usb-fps", 60, "maximum USB frames per second")
+	versionFlag := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	if *versionFlag {
+		fmt.Println("InkBridge", strings.TrimSpace(version))
+		return
+	}
 	if *panelFlag {
 		runPanel()
 		return
