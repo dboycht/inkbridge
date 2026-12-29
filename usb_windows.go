@@ -59,14 +59,15 @@ func streamUSB(ctx context.Context, conn net.Conn, fps int) error {
 		return err
 	}
 	inputDone := make(chan error, 1)
+	views := make(chan viewRequest, 1)
 	go func() {
-		err := receiveUSBInput(conn, &session, key)
+		defer close(views)
+		err := receiveUSBInput(conn, &session, key, views)
 		_ = conn.Close()
 		inputDone <- err
 	}()
-	fmt.Printf("USB connected | primary %dx%d | streaming %dx%d\n",
-		screen.width, screen.height, screen.frame.Rect.Dx(), screen.frame.Rect.Dy())
-	frameErr := sendUSBVideo(ctx, conn, screen, fps)
+	fmt.Printf("USB connected | primary %dx%d\n", screen.width, screen.height)
+	frameErr := sendUSBVideo(ctx, conn, screen, fps, views)
 	_ = conn.Close()
 	inputErr := <-inputDone
 	if err := session.close(); err != nil {
@@ -85,10 +86,23 @@ func streamUSB(ctx context.Context, conn net.Conn, fps int) error {
 	return inputErr
 }
 
-func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int) error {
+func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int, views <-chan viewRequest) error {
+	view, ok := <-views
+	if !ok {
+		return nil
+	}
+	gpu, err := openGPU(screen.width, screen.height)
+	if err != nil {
+		fmt.Printf("DXGI unavailable: %v; using regional GDI\n", err)
+	} else {
+		fmt.Println("DXGI D3D11 region capture enabled")
+	}
+	source := regionCapture{gpu: gpu}
+	defer source.close()
+	var wrapped []byte
 	ticker := time.NewTicker(time.Second / time.Duration(fps))
 	defer ticker.Stop()
-	encoder := newBandEncoder(screen.width, screen.height)
+	var encoder *bandEncoder
 	lastReport := time.Now()
 	var lastSend time.Time
 	var captures, frames, changed, size int
@@ -98,18 +112,35 @@ func sendUSBVideo(ctx context.Context, conn net.Conn, screen *desktop, fps int) 
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			select {
+			case view, ok = <-views:
+				if !ok {
+					return nil
+				}
+			default:
+			}
+			r := view.region(screen.width, screen.height)
+			moved := source.last != r
+			if encoder == nil || encoder.width != r.Dx() || encoder.height != r.Dy() {
+				encoder = newBandEncoder(r.Dx(), r.Dy())
+				fmt.Printf("Capture and encode %dx%d | %.1f%% of desktop\n", r.Dx(), r.Dy(), 100*float64(r.Dx()*r.Dy())/float64(screen.width*screen.height))
+			}
 			start := time.Now()
-			if err := screen.captureDIB(); err != nil {
+			if err := source.capture(screen, r); err != nil {
 				return err
 			}
 			captured := time.Now()
-			packet, n := encoder.encode(screen.pixels)
+			packet, n := encoder.encode(source.packed)
 			ready := time.Now()
 			captures++
 			capture += captured.Sub(start)
 			encode += ready.Sub(captured)
 			// Keep the viewer's three-second watchdog alive on static desktops.
-			if n > 0 || ready.Sub(lastSend) >= 500*time.Millisecond {
+			if moved || n > 0 || ready.Sub(lastSend) >= 500*time.Millisecond {
+				if view.W > 0 {
+					wrapped = wrapRegion(wrapped, packet, screen.width, screen.height, r)
+					packet = wrapped
+				}
 				if err := writeUSBFrame(conn, packet); err != nil {
 					return fmt.Errorf("send USB video: %w", err)
 				}

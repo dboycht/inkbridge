@@ -10,9 +10,28 @@ struct PencilEvent: Encodable {
     let y: Double
 }
 
+struct RegionFrame {
+    let desktop: CGSize
+    let offset: CGPoint
+    let pixels: CGImage
+}
+
+private struct InputBatch: Encodable {
+    let view: ViewRequest
+    let events: [PencilEvent]
+}
+
 @MainActor
 final class DisplayServer: ObservableObject {
-    @Published private(set) var image: UIImage?
+    @Published private(set) var image: RegionFrame?
+    private var requested: ViewRequest?
+    private var sent: ViewRequest?
+
+    func request(_ view: ViewRequest) {
+        guard requested != view else { return }
+        requested = view
+        scheduleInput()
+    }
     @Published private(set) var status = "正在启动"
 
     private var listener: NWListener?
@@ -124,10 +143,23 @@ final class DisplayServer: ObservableObject {
     }
 
     private func decodeLatest() {
-        guard !decoding, let (active, pixels) = pendingFrame else { return }
+        guard !decoding, let (active, packet) = pendingFrame else { return }
         pendingFrame = nil
+        guard packet.count > 20, packet.prefix(4) == Data("ROI1".utf8) else {
+            disconnect(active)
+            return
+        }
+        func field(_ offset: Int) -> Int {
+            packet.dropFirst(offset).prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        }
+        let w = field(4), h = field(8), x = field(12), y = field(16)
+        guard w <= 65535, h <= 65535, x < w, y < h else {
+            disconnect(active)
+            return
+        }
         decoding = true
         decoder.async { [weak self, weak active] in
+            let pixels = packet.dropFirst(20)
             let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
             let source = CGImageSourceCreateWithData(pixels as CFData, nil)
             let frame = source.flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
@@ -135,8 +167,9 @@ final class DisplayServer: ObservableObject {
                 guard let self else { return }
                 self.decoding = false
                 if let active, self.connection === active {
-                    if let frame {
-                        self.image = UIImage(cgImage: frame)
+                    if let frame, frame.width <= w - x, frame.height <= h - y {
+                        self.image = RegionFrame(desktop: CGSize(width: w, height: h),
+                                                 offset: CGPoint(x: x, y: y), pixels: frame)
                     } else {
                         self.disconnect(active)
                     }
@@ -166,7 +199,8 @@ final class DisplayServer: ObservableObject {
     }
 
     private func scheduleInput() {
-        guard flush == nil, !sendingInput, !events.isEmpty, let active = connection else { return }
+        guard flush == nil, !sendingInput, !events.isEmpty || requested != sent,
+              let active = connection else { return }
         flush = Task { @MainActor [weak self, weak active] in
             do {
                 try await Task.sleep(for: .milliseconds(8))
@@ -180,12 +214,14 @@ final class DisplayServer: ObservableObject {
     }
 
     private func sendInput(to active: NWConnection, heartbeatOnly: Bool) {
-        guard !sendingInput, heartbeatOnly || !events.isEmpty else { return }
-        guard let payload = try? encoder.encode(events), payload.count <= 8192 else {
+        guard !sendingInput, let requested, heartbeatOnly || !events.isEmpty || requested != sent else { return }
+        let batch = InputBatch(view: requested, events: events)
+        guard let payload = try? encoder.encode(batch), payload.count <= 8192 else {
             disconnect(active)
             return
         }
         sendingInput = true
+        sent = requested
         events.removeAll(keepingCapacity: true)
         var size = UInt32(payload.count).bigEndian
         let message = Data(bytes: &size, count: MemoryLayout<UInt32>.size) + payload
@@ -209,6 +245,7 @@ final class DisplayServer: ObservableObject {
         flush = nil
         lastFrame = nil
         sendingInput = false
+        sent = nil
         pendingFrame = nil
         connection = nil
         active.cancel()

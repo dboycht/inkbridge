@@ -27,11 +27,13 @@ InkBridge 是一个局域网数位屏原型。Windows 11 主机共享主显示�
    ```
 
 2. 在 Windows 11 x64 安装 Apple Devices，用支持数据传输的线连接 iPad，解锁并按提示信任 Windows。确认 Apple Devices 能看到 iPad，让 InkBridge 保持在 iPad 前台。
-3. 使用 iPad 上的 InkBridge 1.0.1（构建 4）和配套的 Windows 有线包。在 PowerShell 运行 `.\inkbridge-1.0.1-usb-bands-windows-x64.exe -usb`。主屏按原始分辨率采集并以无损 PNG 传输。iPad 用 2×2 个物理像素显示每个 Windows 像素。
+3. 使用 iPad 上的 InkBridge 1.0.1（构建 5）和配套的 Windows 有线包。在 PowerShell 运行 `.\inkbridge-1.0.1-usb-roi-windows-x64.exe -usb`。iPad 按窗口尺寸请求主屏可见区域，用 2×2 个物理像素显示每个 Windows 像素。构建 4 连接新版主机仍会请求整屏。构建 5 需要新版主机。
 4. 单指拖动 iPad 上的可写区域。可以沿两个方向拖到桌面四条边。Pencil 按当前可写区域定位，落笔期间锁定区域，抬笔后可继续拖动。黑边落笔会被忽略。
 5. 用 Windows 画图的单像素图案检查 iPad 上的像素边缘，再拖到桌面右下角用 Pencil 写一笔，确认落点和抬笔。终端的 `USB send rate` 是实测发送帧率。用 Pencil 按住画布时拔线，确认 Windows 左键释放。保持 Windows 程序运行并重新接线，确认自动恢复。
 
-连续画线时查看每 5 秒输出的统计。`scan` 是采集频率，`capture` 和 `encode` 是每次采集和编码检查的平均耗时，`write` 是每个发送帧的平均写入耗时。静止时约每半秒发送一帧保活。发送帧率不代表 iPad 实际显示帧率。
+可先独立运行 `.\inkbridge-1.0.1-usb-roi-windows-x64.exe -gpu-check`，检查主屏所属适配器和 D3D11 区域回读。无需连接 iPad，画面仅在内存中处理。USB 模式优先从主屏 DXGI 纹理复制可见区域，GPU 不可用或静止桌面平移时可用 GDI 区域采集。CPU 对该区域进行无损 PNG 编码。
+
+连续画线时查看每 5 秒输出的统计。`scan` 是采集轮询频率，`capture` 和 `encode` 是每次采集和编码检查的平均耗时，`write` 是每个发送帧的平均写入耗时。静止时约每半秒发送一帧保活。发送帧率不代表 iPad 实际显示帧率。
 
 USB 模式使用 Apple Mobile Device Service 的本机连接。有线版和 [USB 探针](usb-probe/README.md) 使用各自的 iPad App。
 

@@ -26,7 +26,7 @@ func writeUSBFrame(conn net.Conn, packet []byte) error {
 	return err
 }
 
-func readUSBInput(conn net.Conn) ([]inputEvent, error) {
+func readUSBInput(conn net.Conn, deliver ...func(viewRequest)) ([]inputEvent, error) {
 	if err := conn.SetReadDeadline(time.Now().Add(inputLease)); err != nil {
 		return nil, err
 	}
@@ -43,7 +43,17 @@ func readUSBInput(conn net.Conn) ([]inputEvent, error) {
 		return nil, err
 	}
 	var events []inputEvent
-	if err := json.Unmarshal(body, &events); err != nil {
+	var view viewRequest
+	if body[0] == '{' {
+		var batch struct {
+			View   viewRequest
+			Events []inputEvent
+		}
+		if json.Unmarshal(body, &batch) != nil || !batch.View.valid() {
+			return nil, fmt.Errorf("invalid viewport")
+		}
+		events, view = batch.Events, batch.View
+	} else if err := json.Unmarshal(body, &events); err != nil {
 		return nil, err
 	}
 	if events == nil || len(events) > 64 {
@@ -54,12 +64,28 @@ func readUSBInput(conn net.Conn) ([]inputEvent, error) {
 			return nil, fmt.Errorf("invalid USB Pencil event")
 		}
 	}
+	if len(deliver) > 0 {
+		deliver[0](view)
+	}
 	return events, nil
 }
 
-func receiveUSBInput(conn net.Conn, session *inputSession, key string) error {
+func receiveUSBInput(conn net.Conn, session *inputSession, key string, views chan viewRequest) error {
+	var previous viewRequest
+	first := true
+	deliver := func(v viewRequest) {
+		if first || previous != v {
+			first = false
+			previous = v
+			select {
+			case <-views:
+			default:
+			}
+			views <- v
+		}
+	}
 	for {
-		events, err := readUSBInput(conn)
+		events, err := readUSBInput(conn, deliver)
 		if err != nil {
 			return err
 		}

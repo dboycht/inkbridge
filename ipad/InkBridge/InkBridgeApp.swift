@@ -45,6 +45,7 @@ private struct PencilDisplay: UIViewRepresentable {
     func makeUIView(context: Context) -> PencilView {
         let view = PencilView()
         view.send = { [weak server] event in server?.enqueue(event) ?? false }
+        view.request = { [weak server] view in server?.request(view) }
         return view
     }
 
@@ -54,6 +55,7 @@ private struct PencilDisplay: UIViewRepresentable {
 }
 
 private final class PencilView: UIView {
+    var request: ((ViewRequest) -> Void)?
     var send: ((PencilEvent) -> Bool)?
     private var pencil: UITouch?
     private var strokeViewport: PixelViewport?
@@ -62,10 +64,9 @@ private final class PencilView: UIView {
     private var origin = CGPoint.zero
     private var sourceSize = CGSize.zero
 
-    var image: UIImage? {
+    var image: RegionFrame? {
         didSet {
-            let frame = image?.cgImage
-            let newSize = frame.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+            let newSize = image?.desktop ?? .zero
             if sourceSize != newSize {
                 cancelStroke()
                 sourceSize = newSize
@@ -74,7 +75,8 @@ private final class PencilView: UIView {
             }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            pixels.contents = frame
+            pixels.contents = image?.pixels
+            positionPixels()
             CATransaction.commit()
         }
     }
@@ -97,8 +99,7 @@ private final class PencilView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private var viewport: PixelViewport? {
-        guard sourceSize.width > 0, sourceSize.height > 0,
-              bounds.width > 0, bounds.height > 0 else { return nil }
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
         return PixelViewport(
             bounds: bounds, sourceWidth: Int(sourceSize.width), sourceHeight: Int(sourceSize.height),
             displayScale: window?.screen.nativeScale ?? traitCollection.displayScale
@@ -116,18 +117,24 @@ private final class PencilView: UIView {
 
     private func positionPixels() {
         guard let viewport else { return }
-        origin = viewport.clamp(origin)
+        if image != nil { origin = viewport.clamp(origin) }
+        request?(viewport.request(at: origin))
+        guard let image else { return }
+        let desktop = viewport.alignedRect(at: origin)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         pixels.contentsScale = viewport.displayScale
-        pixels.frame = viewport.rect(at: origin)
+        pixels.frame = CGRect(x: desktop.minX + image.offset.x * viewport.block,
+                              y: desktop.minY + image.offset.y * viewport.block,
+                              width: CGFloat(image.pixels.width) * viewport.block,
+                              height: CGFloat(image.pixels.height) * viewport.block)
         CATransaction.commit()
     }
 
     @objc private func panView(_ pan: UIPanGestureRecognizer) {
         let delta = pan.translation(in: self)
         pan.setTranslation(.zero, in: self)
-        guard pencil == nil, pan.state == .began || pan.state == .changed || pan.state == .ended else { return }
+        guard image != nil, pencil == nil, pan.state == .began || pan.state == .changed || pan.state == .ended else { return }
         origin.x += delta.x
         origin.y += delta.y
         positionPixels()
@@ -154,9 +161,11 @@ private final class PencilView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard pencil == nil, let viewport, let touch = touches.first(where: { $0.type == .pencil }) else { return }
+        guard image != nil, pencil == nil, let viewport,
+              let touch = touches.first(where: { $0.type == .pencil }),
+              pixels.frame.contains(touch.location(in: self)) else { return }
         strokeViewport = viewport
-        strokeRect = viewport.rect(at: origin)
+        strokeRect = viewport.alignedRect(at: origin)
         guard sendPoint("down", touch: touch) else {
             clearStroke()
             return

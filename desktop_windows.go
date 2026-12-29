@@ -30,6 +30,7 @@ var (
 	deleteObject   = gdi32.NewProc("DeleteObject")
 	setStretchMode = gdi32.NewProc("SetStretchBltMode")
 	stretchBlt     = gdi32.NewProc("StretchBlt")
+	bitBlt         = gdi32.NewProc("BitBlt")
 	flushGDI       = gdi32.NewProc("GdiFlush")
 )
 
@@ -163,6 +164,10 @@ func (d *desktop) captureDIB() error {
 }
 
 func (d *desktop) drawCursor(w, h int) {
+	d.drawCursorAt(w, h, image.Point{})
+}
+
+func (d *desktop) drawCursorAt(w, h int, offset image.Point) {
 	var cursor struct {
 		Size, Flags uint32
 		Handle      uintptr
@@ -187,6 +192,8 @@ func (d *desktop) drawCursor(w, h int) {
 	cy, _, _ := metrics.Call(14) // SM_CYCURSOR
 	x := (int(cursor.X) - int(icon.HotX)) * w / d.width
 	y := (int(cursor.Y) - int(icon.HotY)) * h / d.height
+	x -= offset.X
+	y -= offset.Y
 	drawIcon.Call(d.canvas, uintptr(x), uintptr(y), cursor.Handle,
 		uintptr(max(1, int(cx)*w/d.width)), uintptr(max(1, int(cy)*h/d.height)), 0, 0, 3) // DI_NORMAL
 }

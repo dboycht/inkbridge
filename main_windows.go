@@ -18,6 +18,7 @@ import (
 func main() {
 	port := flag.Int("port", 8765, "LAN port for the iPad viewer")
 	usb := flag.Bool("usb", false, "share the primary display over USB to the InkBridge iPad app")
+	gpuCheck := flag.Bool("gpu-check", false, "test primary GPU region readback without saving pixels")
 	usbFPS := flag.Int("usb-fps", 45, "maximum USB frames per second")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
@@ -31,6 +32,16 @@ func main() {
 			os.Exit(2)
 		}
 		start = func() error { return runUSB(*usbFPS) }
+	}
+	if *gpuCheck {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		start = func() error {
+			if ok, _, err := setDPI.Call(^uintptr(3)); ok == 0 {
+				return err
+			}
+			return checkGPU()
+		}
 	}
 	if err := start(); err != nil {
 		fmt.Fprintln(os.Stderr, "InkBridge:", err)
