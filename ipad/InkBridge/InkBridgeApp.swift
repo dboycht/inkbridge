@@ -8,12 +8,14 @@ struct InkBridgeApp: App {
     @AppStorage("ink.zoom") private var zoom = 2
     @AppStorage("ink.limit") private var limit = 60
     @State private var settings = false
+    @AppStorage("ink.doubleTapGuideSeen") private var guideSeen = false
     @AppStorage("ink.fps") private var showFPS = false
     @AppStorage("ink.debug") private var debug = false
 
     var body: some Scene {
         WindowGroup {
             PencilDisplay(server: server, zoom: zoom, limit: limit, editing: settings) {
+                guideSeen = true
                 settings = true
             }
                 .background(.black)
@@ -21,6 +23,25 @@ struct InkBridgeApp: App {
                 .overlay {
                     if server.image == nil {
                         ConnectionGuide(status: server.status, zoom: zoom, limit: limit) { settings = true }
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if !guideSeen && !settings && server.image != nil && phase == .active {
+                        VStack(spacing: 5) {
+                            Label("单指双击画布，打开投影设置", systemImage: "hand.tap")
+                                .font(.headline)
+                            Text("单指拖动平移桌面 · 用 Pencil 书写")
+                                .font(.subheadline)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22).padding(.vertical, 14)
+                        .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 18))
+                        .padding(.bottom, 32)
+                        .allowsHitTesting(false)
+                        .task {
+                            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                            withAnimation { guideSeen = true }
+                        }
                     }
                 }
                 .overlay(alignment: .topLeading) {
@@ -85,7 +106,7 @@ private final class PencilView: UIView {
     }
 
     @objc private func showSettings() {
-        if pencil == nil { reveal?() }
+        if image != nil && pencil == nil { reveal?() }
     }
     var request: ((ViewRequest) -> Void)?
     var send: ((PencilEvent) -> Bool)?
@@ -127,6 +148,9 @@ private final class PencilView: UIView {
         pan.cancelsTouchesInView = false
         addGestureRecognizer(pan)
         let tap = UITapGestureRecognizer(target: self, action: #selector(showSettings))
+        // Keep single taps inert. Only finger taps can open the menu.
+        tap.numberOfTouchesRequired = 1
+        tap.numberOfTapsRequired = 2
         tap.require(toFail: pan)
         tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         tap.cancelsTouchesInView = false

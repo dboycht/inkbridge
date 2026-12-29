@@ -22,10 +22,13 @@ struct ConnectionGuide: View {
                     Label(status, systemImage: "circle.dotted")
                         .font(.headline).foregroundStyle(.mint)
                     VStack(alignment: .leading, spacing: 18) {
-                        Label("用数据线连接 iPad 和 Windows 电脑。", systemImage: "1.circle")
-                        Label("在 Windows 面板点「开始 USB 投影」。", systemImage: "2.circle")
+                        Text("首次连接").font(.headline)
+                        Label("在 Windows 上安装 Apple Devices，用数据线连接 iPad。", systemImage: "1.circle")
+                        Label("解锁 iPad。如出现「信任此电脑」提示，点「信任」。", systemImage: "2.circle")
+                        Label("在电脑上打开 InkBridge.exe，点「开始 USB 投影」。", systemImage: "3.circle")
                         Divider().overlay(.white.opacity(0.3))
-                        Label("轻点打开菜单，单指拖动画面，用 Pencil 书写。", systemImage: "hand.draw")
+                        Label("投影后，用一根手指快速轻点两下打开菜单。", systemImage: "hand.tap")
+                        Label("单指拖动平移桌面，用 Pencil 书写。", systemImage: "hand.draw")
                     }
                     .frame(maxWidth: 460, alignment: .leading)
                     .padding(24).background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 22))
@@ -93,7 +96,7 @@ struct ProjectionSettings: View {
                                 LabeledContent("构建号", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
                             }
                             Section("画布操作") {
-                                Label("单指轻点打开菜单", systemImage: "hand.tap")
+                                Label("单指双击画布打开菜单，点「完成」返回画布", systemImage: "hand.tap")
                                 Label("单指拖动平移桌面", systemImage: "hand.draw")
                                 Label("Pencil 落笔锁定视口，抬笔后可平移", systemImage: "pencil.tip")
                             }

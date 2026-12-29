@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,86 +61,73 @@ func fill(dc uintptr, r winRect, color uintptr) {
 	user32.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(&r)), brush)
 	deleteObject.Call(brush)
 }
-func (p *panel) text(dc uintptr, r winRect, s string, size, weight int, color, align uintptr) {
-	font, _, _ := gdi32.NewProc("CreateFontW").Call(0-p.px(size), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
-	old, _, _ := selectObject.Call(dc, font)
-	gdi32.NewProc("SetBkMode").Call(dc, 1)
-	gdi32.NewProc("SetTextColor").Call(dc, rgb(color))
-	user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(s))), 0xffffffff, uintptr(unsafe.Pointer(&r)), 0x8824|align)
-	selectObject.Call(dc, old)
+
+type nativeSurface struct {
+	p  *panel
+	dc uintptr
+}
+
+func (s nativeSurface) round(b box, radius, color int) {
+	r := s.p.rect(b.X, b.Y, b.W, b.H)
+	if radius == 0 {
+		fill(s.dc, r, uintptr(color))
+		return
+	}
+	brush, _, _ := gdi32.NewProc("CreateSolidBrush").Call(rgb(uintptr(color)))
+	pen, _, _ := gdi32.NewProc("GetStockObject").Call(8) // NULL_PEN
+	oldPen, _, _ := selectObject.Call(s.dc, pen)
+	oldBrush, _, _ := selectObject.Call(s.dc, brush)
+	diameter := s.p.px(2 * radius)
+	gdi32.NewProc("RoundRect").Call(s.dc, uintptr(r.left), uintptr(r.top), uintptr(r.right), uintptr(r.bottom), diameter, diameter)
+	selectObject.Call(s.dc, oldBrush)
+	selectObject.Call(s.dc, oldPen)
+	deleteObject.Call(brush)
+}
+func (s nativeSurface) curve(color, width int, coords ...int) {
+	pts := make([]int32, len(coords))
+	for i, v := range coords {
+		pts[i] = int32(s.p.px(v))
+	}
+	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, s.p.px(width), rgb(uintptr(color)))
+	old, _, _ := selectObject.Call(s.dc, pen)
+	gdi32.NewProc("PolyBezier").Call(s.dc, uintptr(unsafe.Pointer(&pts[0])), uintptr(len(pts)/2))
+	selectObject.Call(s.dc, old)
+	deleteObject.Call(pen)
+}
+func (s nativeSurface) text(b box, t string, size, weight, color, align int) {
+	r := s.p.rect(b.X, b.Y, b.W, b.H)
+	face := panelFont(t, weight)
+	font, _, _ := gdi32.NewProc("CreateFontW").Call(0-s.p.px(size), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide(face))))
+	old, _, _ := selectObject.Call(s.dc, font)
+	gdi32.NewProc("SetBkMode").Call(s.dc, 1)
+	gdi32.NewProc("SetTextColor").Call(s.dc, rgb(uintptr(color)))
+	user32.NewProc("DrawTextW").Call(s.dc, uintptr(unsafe.Pointer(wide(t))), 0xffffffff, uintptr(unsafe.Pointer(&r)), 0x8824|uintptr(align))
+	selectObject.Call(s.dc, old)
 	deleteObject.Call(font)
 }
-
-const (
-	ink    = 0x14253b
-	muted  = 0x54677d
-	accent = 0x096859
-	paper  = 0xf4f7fa
-)
-
 func (p *panel) paint(dc uintptr) {
-	s := p.status
-	fill(dc, p.rect(0, 0, 496, 504), paper)
-	title := func(x, y, w, h int, t string, size, weight int, color uintptr) {
-		p.text(dc, p.rect(x, y, w, h), t, size, weight, color, 0)
+	// Compose once per state change, then blit without flashing the background.
+	mem, _, _ := createDC.Call(dc)
+	if mem == 0 {
+		paintPanel(nativeSurface{p, dc}, p.status, p.unsaved)
+		return
 	}
-	fill(dc, p.rect(24, 24, 5, 26), accent)
-	title(40, 18, 270, 38, "InkBridge", 26, 700, ink)
-	p.text(dc, p.rect(318, 22, 154, 30), "USB  /  iPad", 14, 600, muted, 2)
-	fill(dc, p.rect(24, 76, 448, 122), ink)
-	title(44, 91, 390, 38, s.state, 23, 700, 0xffffff)
-	detail := s.detail
-	if detail == "" {
-		detail = "请用数据线连接 iPad，并打开 InkBridge"
+	defer deleteDC.Call(mem)
+	w, h := p.px(panelWidth), p.px(panelHeight)
+	bmp, _, _ := gdi32.NewProc("CreateCompatibleBitmap").Call(dc, w, h)
+	if bmp == 0 {
+		paintPanel(nativeSurface{p, dc}, p.status, p.unsaved)
+		return
 	}
-	title(44, 132, 412, 28, detail, 14, 400, 0xc7d7e9)
-	title(44, 160, 408, 24, s.device, 12, 400, 0x8ae0cd)
-	labels := []string{"采集方式", "投影区域", "实际发送"}
-	values := []string{s.backend, s.region, s.rate}
-	for i, label := range labels {
-		x := 24 + i*152
-		title(x, 215, 145, 22, label, 13, 400, muted)
-		val := values[i]
-		if val == "" {
-			val = "—"
-		}
-		title(x, 241, 150, 28, val, 16, 600, ink)
-	}
-	fill(dc, p.rect(24, 288, 448, 1), 0xdde4ec)
-	title(24, 302, 200, 28, "发送帧率上限", 16, 600, ink)
-	hint := "与 iPad 取较低值"
-	if p.unsaved {
-		hint = "设置未保存"
-	}
-	p.text(dc, p.rect(240, 302, 232, 28), hint, 13, 400, muted, 2)
-	title(24, 393, 448, 24, "静止时自动降帧，实际发送为最近 5 秒的平均值。", 13, 400, muted)
+	old, _, _ := selectObject.Call(mem, bmp)
+	paintPanel(nativeSurface{p, mem}, p.status, p.unsaved)
+	bitBlt.Call(dc, 0, 0, w, h, mem, 0, 0, 0x00cc0020)
+	selectObject.Call(mem, old)
+	deleteObject.Call(bmp)
 }
-func (p *panel) label(id int) string {
-	if id != 1 {
-		return fmt.Sprintf("%d fps", id)
-	}
-	if p.cancel != nil {
-		return "停止投影"
-	}
-	return "开始 USB 投影"
-}
+func (p *panel) label(id int) string { return buttonLabel(id, p.cancel != nil) }
 func (p *panel) drawButton(b *buttonDraw) {
-	bg, fg := uintptr(0xe2e9ef), uintptr(ink)
-	id := int(b.id)
-	if int32(id) == p.limit.Load() {
-		bg, fg = 0xc4eee3, accent
-	}
-	if id == 1 {
-		bg, fg = accent, 0xffffff
-		if p.cancel != nil {
-			bg = 0x993747
-		}
-	}
-	if b.state&1 != 0 {
-		bg, fg = ink, 0xffffff
-	}
-	fill(b.dc, b.rect, bg)
-	p.text(b.dc, b.rect, p.label(id), 16, 600, fg, 1)
+	paintChoice(nativeSurface{p, b.dc}, int(b.id), int(p.limit.Load()), p.cancel != nil, b.state&1 != 0)
 	if b.state&16 != 0 {
 		r := b.rect
 		r.left += 4
@@ -239,7 +225,7 @@ func runPanel() {
 	class := winClass{proc: syscall.NewCallback(p.proc), instance: inst, cursor: cursor, name: wide("InkBridgeUSBPanel")}
 	user32.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&class)))
 	const style = 0x02ca0000 // clip children, caption, system menu, minimize
-	r := p.rect(0, 0, 496, 504)
+	r := p.rect(0, 0, panelWidth, panelHeight)
 	user32.NewProc("AdjustWindowRectExForDpi").Call(uintptr(unsafe.Pointer(&r)), style, 0, 0, dpi)
 	hwnd, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(class.name)), uintptr(unsafe.Pointer(wide("InkBridge  ·  USB"))), style, 0x80000000, 0, uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0, 0, inst, 0)
 	fail := func() {
@@ -249,11 +235,9 @@ func runPanel() {
 		fail()
 		return
 	}
-	for i, id := range []int{30, 45, 60, 1} {
-		x, y, width, height := 24+i*152, 342, 144, 42
-		if id == 1 {
-			x, y, width, height = 24, 434, 448, 48
-		}
+	for _, id := range []int{30, 45, 60, 1} {
+		bounds := buttonBox(id)
+		x, y, width, height := bounds.X, bounds.Y, bounds.W, bounds.H
 		b, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(wide("BUTTON"))), uintptr(unsafe.Pointer(wide(p.label(id)))), 0x5001000b, p.px(x), p.px(y), p.px(width), p.px(height), hwnd, uintptr(id), inst, 0)
 		if b == 0 {
 			fail()
