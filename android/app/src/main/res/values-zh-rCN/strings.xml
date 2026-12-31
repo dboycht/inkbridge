@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect">连接</string>
+    <string name="disconnect">断开</string>
+    <string name="disconnected">已断开</string>
+    <string name="connecting">正在连接</string>
+    <string name="projecting">正在投影</string>
+    <string name="connection_hint">让 Android 设备与 Windows 电脑连接同一 Wi-Fi。粘贴 InkBridge-CLI.exe 显示的完整连接地址。双击画布可打开设置。</string>
+    <string name="address_hint">Windows 连接地址</string>
+    <string name="invalid_address">请输入完整的局域网地址，包括端口和 # 后的凭据。</string>
+    <string name="connection_failed">连接失败，请检查 Windows 连接地址和凭据。</string>
+    <string name="network_slow">网络过慢，无法发送输入。</string>
+    <string name="input_closed">Windows 输入连接已断开。</string>
+    <string name="video_closed">Windows 画面连接已断开。</string>
+    <string name="settings">投影设置</string>
+    <string name="done">完成</string>
+    <string name="canvas">Windows 桌面。激活可打开投影设置。</string>
+    <string name="display_scale">显示倍率</string>
+    <string name="fps_limit">帧率上限</string>
+    <string name="show_fps">显示帧率</string>
+    <string name="show_diagnostics">显示调试信息</string>
+    <string name="connection_idle">Wi-Fi · JPEG\n正在等待 Windows 画面</string>
+    <string name="connection_details">Wi-Fi · JPEG\n可见区域：%1$s\n上限：%2$d fps · 接收速率：%3$.2f MiB/s</string>
+    <string name="decoded">解码：%.1f fps</string>
+    <string name="diagnostics">接收：%1$.2f MiB/s · 解码：%2$.2f ms\n可见区域：%3$s</string>
+    <string name="restore_defaults">恢复默认值</string>
+    <string name="about">关于 InkBridge</string>
+    <string name="about_content">版本 %1$s · 构建 %2$d\n\n单指拖动对应 Windows 左键按住拖动。\n单指双击打开投影设置。\n双指拖动平移投影画面。\n\nMIT 许可证 · Mizuki</string>
+</resources>

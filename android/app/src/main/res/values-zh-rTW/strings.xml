@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect">連線</string>
+    <string name="disconnect">中斷連線</string>
+    <string name="disconnected">已中斷連線</string>
+    <string name="connecting">正在連線</string>
+    <string name="projecting">正在投影</string>
+    <string name="connection_hint">讓 Android 裝置與 Windows 電腦連線至同一個 Wi-Fi。貼上 InkBridge-CLI.exe 顯示的完整連線網址。連點兩下畫布可開啟設定。</string>
+    <string name="address_hint">Windows 連線網址</string>
+    <string name="invalid_address">請輸入完整的區域網路網址，包含連接埠與 # 後面的金鑰。</string>
+    <string name="connection_failed">無法連線，請檢查 Windows 連線網址和金鑰。</string>
+    <string name="network_slow">網路速度過慢，無法傳送輸入。</string>
+    <string name="input_closed">Windows 輸入連線已中斷。</string>
+    <string name="video_closed">Windows 畫面連線已中斷。</string>
+    <string name="settings">投影設定</string>
+    <string name="done">完成</string>
+    <string name="canvas">Windows 桌面。啟用可開啟投影設定。</string>
+    <string name="display_scale">顯示倍率</string>
+    <string name="fps_limit">影格率上限</string>
+    <string name="show_fps">顯示影格率</string>
+    <string name="show_diagnostics">顯示偵錯資訊</string>
+    <string name="connection_idle">Wi-Fi · JPEG\n正在等待 Windows 畫面</string>
+    <string name="connection_details">Wi-Fi · JPEG\n可見區域：%1$s\n上限：%2$d fps · 接收速率：%3$.2f MiB/s</string>
+    <string name="decoded">解碼：%.1f fps</string>
+    <string name="diagnostics">接收：%1$.2f MiB/s · 解碼：%2$.2f ms\n可見區域：%3$s</string>
+    <string name="restore_defaults">回復預設值</string>
+    <string name="about">關於 InkBridge</string>
+    <string name="about_content">版本 %1$s · 組建 %2$d\n\n單指拖曳對應按住 Windows 滑鼠左鍵拖曳。\n單指連點兩下開啟投影設定。\n雙指拖曳平移投影畫面。\n\nMIT 授權條款 · Mizuki</string>
+</resources>

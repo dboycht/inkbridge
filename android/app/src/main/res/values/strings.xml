@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">InkBridge</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="disconnected">Disconnected</string>
+    <string name="connecting">Connecting</string>
+    <string name="projecting">Projecting</string>
+    <string name="connection_hint">Connect to the same Wi-Fi as your PC. Paste the full connection address printed by InkBridge-CLI.exe. Double-tap the canvas to open settings.</string>
+    <string name="address_hint">Windows connection address</string>
+    <string name="invalid_address">Enter the full local address, including the port and the key after #.</string>
+    <string name="connection_failed">Could not connect. Check the Windows address and key.</string>
+    <string name="network_slow">The network was too slow to send input.</string>
+    <string name="input_closed">The Windows input connection closed.</string>
+    <string name="video_closed">The Windows display connection closed.</string>
+    <string name="settings">Projection Settings</string>
+    <string name="done">Done</string>
+    <string name="canvas">Windows desktop. Activate to open projection settings.</string>
+    <string name="display_scale">Display scale</string>
+    <string name="scale_value" translatable="false">%d×</string>
+    <string name="fps_limit">Frame rate limit</string>
+    <string name="fps_value" translatable="false">%d fps</string>
+    <string name="show_fps">Show frame rate</string>
+    <string name="show_diagnostics">Show diagnostics</string>
+    <string name="connection_idle">Wi-Fi · JPEG\nWaiting for the Windows display</string>
+    <string name="connection_details">Wi-Fi · JPEG\nVisible area: %1$s\nLimit: %2$d fps · Receive rate: %3$.2f MiB/s</string>
+    <string name="decoded">Decoded: %.1f fps</string>
+    <string name="diagnostics">Receive: %1$.2f MiB/s · Decode: %2$.2f ms\nVisible area: %3$s</string>
+    <string name="restore_defaults">Restore defaults</string>
+    <string name="about">About InkBridge</string>
+    <string name="about_content">Version %1$s · Build %2$d\n\nDrag with one finger to hold and move the Windows left mouse button.\nDouble-tap with one finger to open Projection Settings.\nDrag with two fingers to pan the display.\n\nMIT License · Mizuki</string>
+</resources>

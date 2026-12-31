@@ -1,0 +1,24 @@
+plugins {
+    id "com.android.application" version "8.13.0"
+}
+
+def inkBridgeVersion = rootProject.file("../version.txt").text.trim()
+def versionParts = inkBridgeVersion.tokenize(".").collect { it.toInteger() }
+
+android {
+    namespace "com.inkbridge.android"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.inkbridge.android"
+        minSdk 26
+        targetSdk 36
+        versionCode versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
+        versionName inkBridgeVersion
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

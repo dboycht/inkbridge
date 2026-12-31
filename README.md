@@ -1,10 +1,10 @@
 # InkBridge
 
-InkBridge 是一个局域网数位屏原型。Windows 11 主机共享主显示器，iPad 通过 Safari 显示画面和回传输入。Pencil 落笔定位并按下鼠标左键，拖动时保持按下，抬笔时释放。单指上下滑动对应 Windows 垂直滚轮，指针留在原位。
+InkBridge 将 Windows 11 主显示器投影到平板或手机，并接收触摸或笔输入。iPad 可通过 Safari 无线连接，或通过 InkBridge App 用 USB 连接。Android 8.0 或更新设备可通过原生 InkBridge App 无线连接。
 
 ## 界面语言
 
-Windows 投影面板、iPad App 和 Safari 查看页支持简体中文、繁体中文和英文。Windows 面板默认跟随 Windows 显示语言，也可点击面板上的「语言」按钮在「跟随系统 → 简体中文 → 繁體中文 → English」之间实时切换（无需重启，选择保存在 `%APPDATA%\InkBridge\language.txt`；设置环境变量 `INKBRIDGE_LANG` 为 `system`、`zh-Hans`、`zh-Hant` 或 `en` 可指定启动语言）。iPad App 跟随系统语言，也可在 iPad 的 InkBridge 系统设置中单独选择，Safari 查看页按浏览器首选语言顺序匹配。没有匹配项时显示英文。
+Windows 投影面板、iPad App、Android App 和 Safari 查看页支持简体中文、繁体中文和英文。Windows 面板默认跟随 Windows 显示语言，也可点击面板上的「语言」按钮在「跟随系统 → 简体中文 → 繁體中文 → English」之间实时切换（无需重启，选择保存在 `%APPDATA%\InkBridge\language.txt`；设置环境变量 `INKBRIDGE_LANG` 为 `system`、`zh-Hans`、`zh-Hant` 或 `en` 可指定启动语言）。iPad 和 Android App 跟随系统语言，iPad 也可在 InkBridge 系统设置中单独选择。Safari 查看页按浏览器首选语言顺序匹配。没有匹配项时显示英文。
 
 ## USB 投影与设置
 
@@ -20,9 +20,29 @@ Windows 投影面板、iPad App 和 Safari 查看页支持简体中文、繁体�
 1. 让 Windows 11 x64 电脑和 iPad 连到同一个可信的 Wi-Fi 或局域网。
 2. 在 Windows 双击 `InkBridge-CLI.exe`。若 Windows 防火墙弹窗，只允许专用网络。让控制台保持打开。
 3. 在 iPad Safari 打开控制台中属于 Windows 局域网网卡的完整 `http://` 地址，包括 `#` 和后面的访问凭据。若列出多个地址，使用连接同一 Wi-Fi 或路由器的网卡地址。`127.0.0.1` 是 Windows 本机测试入口。
-4. 在 Windows 打开画图或有滚动内容的普通窗口。用 Pencil 在 iPad 画面上拖动，用一根手指上下滑动。按控制台的 `Ctrl+C` 停止分享。若 iPad 切到后台或断线，回到页面后点「连接」。
+4. 在 Windows 打开画图或有滚动内容的普通窗口。iPad 上 Pencil 落笔按下左键，拖动时保持按下，抬笔时释放。单指上下滑动对应 Windows 垂直滚轮，指针留在原位。按控制台的 `Ctrl+C` 停止分享。若 iPad 切到后台或断线，回到页面后点「连接」。
 
 默认端口是 `8765`，被占用时可从 PowerShell 传入 `-port 8766`。原型使用 HTTP，连接地址里的凭据用于限制访问，屏幕和输入数据只适合在可信局域网传输。目标窗口在普通桌面会话中运行。
+
+## Android 无线连接
+
+1. 让 Android 和 Windows 连接同一个可信 Wi-Fi 或局域网，按「无线运行」启动现有 `InkBridge-CLI.exe`。
+2. 安装并打开 InkBridge Android App，输入 Windows 控制台打印的完整 `http://` 地址，包括 `#` 和后面的访问凭据，再点「连接」。多个地址时选择与 Android 同一 Wi-Fi 或路由器的 Windows 网卡地址。App 会接收无线 JPEG 画面。
+3. **单指拖动**模拟按住 Windows 鼠标左键拖动，抬起即释放。**单指双击**打开「投影设置」，单次轻触不发送输入。**双指拖动**平移画面，放大后可以查看桌面其他位置。
+4. 「投影设置」提供倍率、帧率上限、帧率和诊断叠加、连接详情、关于与恢复默认。倍率为 1× 至 4×，默认 2×，1× 显示完整桌面。无线帧率可选 10、15、20 fps，默认 20 fps。点「完成」返回画布，选择会保存在设备上。
+5. App 切到后台时结束会话。返回 App 后点「连接」继续投影。按 Windows 控制台的 `Ctrl+C` 可停止分享。
+
+### Android 安装与构建
+
+Android App 使用 Java 原生实现，最低支持 Android 8.0。构建需要 JDK 21 和 Android SDK Platform 36。从项目根目录构建并整理 APK。
+
+```sh
+./android/gradlew -p android :app:assembleDebug
+mkdir -p out
+cp android/app/build/outputs/apk/debug/app-debug.apk out/InkBridge-Android.apk
+```
+
+将生成的调试版 `out/InkBridge-Android.apk` 安装到 Android 8.0 或更新设备后，按上面的无线连接步骤输入 Windows CLI 打印的完整地址。
 
 ## 验收
 
@@ -30,6 +50,23 @@ Windows 投影面板、iPad App 和 Safari 查看页支持简体中文、繁体�
 - 在显示区四角分别用 Pencil 轻点，确认落点。黑边区域落笔时没有输入。
 - 在画图里拖一条线。抬笔后移动 Pencil，确认笔迹停止。再按住 Pencil 并关掉 iPad Wi-Fi，恢复前用 Windows 本地鼠标确认左键已释放。主机输入租约为 2 秒。
 - 将 Windows 光标放在可滚动的窗口内容里。单指向上滑应看到下方内容，向下滑反向滚动，Windows 光标位置保持不变。
+
+## Android 验收
+
+- Android 8.0 或更新设备与 Windows 连接同一可信局域网。Windows 运行现有 `InkBridge-CLI.exe`，Android 输入控制台打印的完整地址（含 `#` 凭据）后能连接并显示画面。
+- 在 Windows 打开普通窗口并观察 Android 画面更新；确认画面使用 JPEG 无线传输。
+- 单指拖动 Windows 画图中的画布应按住左键连续画线，抬指后笔迹停止；单次轻触不触发输入，单指快速双击打开设置。
+- 在 2× 下双指拖动画面，确认视图平移。单指画线时加入第二指，应立即释放左键，随后抬起其中一指也不应继续画线。确认 1× 显示完整桌面。
+- 单指拖动中切到后台或断开 Wi-Fi，确认主机释放左键。断网时由 Windows 输入租约回收左键。
+- 检查 10、15、20 fps 三档和默认 20 fps；分别切换帧率显示、诊断叠加，查看连接详情与关于，并用「恢复默认」确认设置恢复且选择能在重启 App 后保存。
+
+自动回归使用专用的英文竖屏 Android 模拟器和本机模拟主机。保持 App 的默认 2× 倍率，从项目根目录运行以下命令。将 `emulator-5580` 换成专用模拟器的 adb 序列号。`ANDROID_HOME` 指向装有 Platform 36 和 Build Tools 36.0.0 的 SDK，PATH 中需有 JDK 21、Python 3 和 ffmpeg。
+
+```sh
+python3 android/tests/smoke.py emulator-5580 out/InkBridge-Android.apk
+```
+
+自动回归覆盖出画、三种手势、归一化坐标、抬手释放、后台断开与重连。Windows 与 Android 真机联调按本节前面的步骤验收。
 
 ## USB 有线模式
 
