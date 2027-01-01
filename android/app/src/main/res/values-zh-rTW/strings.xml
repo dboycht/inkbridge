@@ -2,10 +2,13 @@
 <resources>
     <string name="connect">連線</string>
     <string name="disconnect">中斷連線</string>
+    <string name="connection_tab">連線</string>
+    <string name="settings_tab">設定</string>
+    <string name="usb_projection">USB 投影</string>
     <string name="disconnected">已中斷連線</string>
     <string name="connecting">正在連線</string>
     <string name="projecting">正在投影</string>
-    <string name="connection_hint">用 USB 傳輸線連接 Android 和 Windows。貼上 InkBridge-CLI.exe 顯示的完整網址，連點兩下畫布可開啟設定。</string>
+    <string name="connection_hint">用 USB 傳輸線連接 Android 和 Windows，然後貼上 InkBridge-CLI.exe 顯示的完整網址。</string>
     <string name="address_hint">Windows 連線網址</string>
     <string name="invalid_address">請輸入完整的 USB 網址，包含連接埠與 # 後面的金鑰。</string>
     <string name="connection_failed">USB 連線失敗，請檢查傳輸線、Windows 主機及完整網址。</string>
@@ -19,7 +22,7 @@
     <string name="fps_limit">影格率上限</string>
     <string name="show_fps">顯示影格率</string>
     <string name="show_diagnostics">顯示偵錯資訊</string>
-    <string name="connection_idle">Wi-Fi · JPEG\n正在等待 Windows 畫面</string>
+    <string name="connection_idle">USB · 等待 Windows 畫面</string>
     <string name="connection_details">USB · 無損 PNG\n可見區域：%1$s\n上限：%2$d fps · PNG 接收速率：%3$.2f MiB/s</string>
     <string name="decoded">解碼：%.1f fps</string>
     <string name="diagnostics">USB：%1$.1f fps · PNG：%2$.2f MiB/s\n解碼：%3$.2f ms · 跳過：%4$d\n可見區域：%5$s</string>
