@@ -89,6 +89,10 @@ python3 android/tests/smoke.py emulator-5580 out/InkBridge-Android.apk
 
 USB 模式使用 Apple Mobile Device Service 的本机连接。有线版和 [USB 探针](usb-probe/README.md) 使用各自的 iPad App。
 
+## iPad 发布附件
+
+在仓库根目录运行 `bash ipad/package-source.sh`，生成 `out/inkbridge-<版本>-ipad-source.zip`，作为同版本 Release 的 iPad 附件。解压后可以在 Mac 用 XcodeGen 生成工程，并用自己的 Apple 开发团队签名装机。详见 [iPad 构建和安装](ipad/README.md)。
+
 ## 构建和检查
 
 需要 Go 1.24 或更新版本。PowerShell 中运行以下命令，生成 `out` 下的单文件程序。
