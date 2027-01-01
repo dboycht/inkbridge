@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,10 +34,25 @@ func (c layoutCheck) curve(color, width int, coords ...int) {
 }
 func TestPanelLayout(t *testing.T) {
 	check := layoutCheck{t, box{0, 0, panelWidth, panelHeight}}
+	address := "inkbridge://127.0.0.1:43403/#" + strings.Repeat("a1b2", 8)
+	statuses := []usbStatus{
+		{state: projectionIdle, effectiveFPS: 60},
+		{state: projectionConnecting},
+		{state: projectionWaiting},
+		{state: projectionActive, effectiveFPS: 60, device: "GPU"},
+		{state: projectionWaiting, address: address},
+		{state: projectionActive, effectiveFPS: 60, address: address},
+		{state: projectionWaiting, missingADB: true},
+		{state: projectionWaiting, missingService: true},
+		{state: projectionWaiting, routeLost: true},
+	}
 	for _, copy := range []*panelStrings{&panelEnglish, &panelSimplifiedChinese, &panelTraditionalChinese} {
-		for _, state := range []projectionState{projectionIdle, projectionConnecting, projectionWaiting, projectionActive} {
-			paintPanel(check, usbStatus{state: state, effectiveFPS: 60}, false, copy)
-			ids := []int{1, 2, 3, 30, 45, 60}
+		for _, target := range []int{targetIPad, targetAndroid} {
+			for _, s := range statuses {
+				paintPanel(check, s, target, false, copy)
+				paintPanel(check, s, target, true, copy)
+			}
+			ids := []int{1, 2, 3, 4, 5, 30, 45, 60}
 			for i, id := range ids {
 				b := buttonBox(id)
 				check.check(b)
@@ -47,17 +63,40 @@ func TestPanelLayout(t *testing.T) {
 					}
 				}
 				for _, limit := range []int{30, 45, 60} {
-					label := buttonLabel(id, state != projectionIdle, copy)
-					if id == 2 {
-						label = languageChoiceLabel(langSystem, copy)
+					for _, running := range []bool{false, true} {
+						label := buttonLabel(id, running, copy)
+						if id == 2 {
+							label = languageChoiceLabel(langSystem, copy)
+						}
+						if id == 5 {
+							label = fmt.Sprintf(copy.deviceFmt, targetName(target))
+						}
+						paintButtonWithLabel(layoutCheck{t, b}, id, limit, running, false, id == 5 && running, label)
 					}
-					paintButtonWithLabel(layoutCheck{t, b}, id, limit, state != projectionIdle, false, label)
 				}
 			}
 		}
 	}
 	if panelFont("投影区域", 400) == panelFont("60 fps", 600) {
 		t.Fatal("font selection")
+	}
+}
+
+func TestPanelTarget(t *testing.T) {
+	if targetName(targetIPad) != "iPad" || targetName(targetAndroid) != "Android" {
+		t.Fatal("target names")
+	}
+	seen := map[int]bool{}
+	for cur := targetIPad; len(seen) < targetCount; cur = nextTarget(cur) {
+		if seen[cur] || cur < 0 || cur >= targetCount {
+			t.Fatal("target cycle", cur)
+		}
+		seen[cur] = true
+	}
+	for _, copy := range []*panelStrings{&panelEnglish, &panelSimplifiedChinese, &panelTraditionalChinese} {
+		if label := fmt.Sprintf(copy.deviceFmt, "Android"); !strings.Contains(label, "Android") {
+			t.Fatalf("device label missing product name: %q", label)
+		}
 	}
 }
 

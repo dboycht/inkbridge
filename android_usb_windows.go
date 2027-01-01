@@ -1,5 +1,3 @@
-//go:build !lite
-
 package main
 
 import (
@@ -21,6 +19,7 @@ import (
 const (
 	androidUSBHandshakeTimeout = 3 * time.Second
 	androidUSBReverseInterval  = 2 * time.Second
+	androidPanelPort           = 8765
 )
 
 type androidUSBReverse struct {
@@ -33,11 +32,20 @@ type androidUSBReverse struct {
 func runAndroidUSB(port, fps int) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	control := new(usbControl)
+	control.limit.Store(int32(fps))
+	return serveAndroidUSB(ctx, port, control)
+}
+
+// serveAndroidUSB shares the display until ctx ends. Setup failures return at
+// once so the caller decides whether to retry.
+func serveAndroidUSB(ctx context.Context, port int, control *usbControl) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if ok, _, err := setDPI.Call(^uintptr(3)); ok == 0 {
 		return fmt.Errorf("set per-monitor DPI awareness: %w", err)
 	}
+	control.reset(projectionWaiting)
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	if err != nil {
 		return fmt.Errorf("open Android USB loopback listener: %w", err)
@@ -54,11 +62,15 @@ func runAndroidUSB(port, fps int) error {
 		return err
 	}
 	defer reverse.close()
-	fmt.Printf("InkBridge %s | Android USB | native pixels, lossless PNG | up to %d fps\n", strings.TrimSpace(version), fps)
-	fmt.Printf("Open this address in InkBridge on Android:\n  inkbridge://127.0.0.1:%d/#%s\n", reverse.port, key)
+	address := fmt.Sprintf("inkbridge://127.0.0.1:%d/#%s", reverse.port, key)
+	// The address survives every state change so the panel can offer it for copying.
+	setAddress := func(state projectionState) {
+		control.change(func(s *usbStatus) { *s = usbStatus{state: state, address: address} })
+	}
+	setAddress(projectionWaiting)
+	fmt.Printf("InkBridge %s | Android USB | native pixels, lossless PNG | up to %d fps\n", strings.TrimSpace(version), control.limit.Load())
+	fmt.Printf("Open this address in InkBridge on Android:\n  %s\n", address)
 	fmt.Println("Ctrl+C stops sharing.")
-	control := new(usbControl)
-	control.limit.Store(int32(fps))
 	waitingForRoute := false
 	for {
 		if err := listener.SetDeadline(time.Now().Add(androidUSBReverseInterval)); err != nil {
@@ -78,6 +90,7 @@ func runAndroidUSB(port, fps int) error {
 				cancel()
 				if ctx.Err() == nil && waitingForRoute != (err != nil) {
 					waitingForRoute = err != nil
+					control.change(func(s *usbStatus) { s.routeLost = waitingForRoute })
 					if waitingForRoute {
 						fmt.Printf("Waiting for Android USB route: %v\n", err)
 					} else {
@@ -90,14 +103,41 @@ func runAndroidUSB(port, fps int) error {
 		}
 		err = authenticateAndroidUSB(ctx, conn, key)
 		if err == nil {
-			control.reset(projectionConnecting)
+			setAddress(projectionConnecting)
 			err = streamUSBWithGreeting(ctx, conn, control, writeAndroidUSBGreeting)
+			if ctx.Err() == nil {
+				setAddress(projectionWaiting)
+			}
 		}
 		_ = conn.Close()
 		if ctx.Err() == nil && err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 			fmt.Printf("Android USB connection ended: %v\n", err)
 		}
 	}
+}
+
+// serveAndroidUSBPanel keeps retrying the setup while adb or the device is
+// unavailable, like the automatic retries of the iPad panel.
+func serveAndroidUSBPanel(ctx context.Context, port int, control *usbControl) error {
+	for ctx.Err() == nil {
+		err := serveAndroidUSB(ctx, port, control)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			control.change(func(s *usbStatus) {
+				*s = usbStatus{state: projectionWaiting, missingADB: strings.Contains(err.Error(), "Platform-Tools")}
+			})
+			fmt.Printf("Android USB unavailable: %v. Retrying automatically.\n", err)
+		}
+		timer := time.NewTimer(androidUSBReverseInterval)
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+	return nil
 }
 
 func openAndroidUSBReverse(ctx context.Context, port int) (*androidUSBReverse, error) {

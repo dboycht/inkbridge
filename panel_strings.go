@@ -25,60 +25,84 @@ const (
 )
 
 type panelStrings struct {
-	states                                                                          [4]string
-	start, stop, title, display, connect, install, createError                      string
-	metrics                                                                         [3]string
-	rateLimit, lowerLimit, effectiveLimit, saveError, rateExplanation, settingsHint string
-	languageFmt, systemLanguage, aboutButton, aboutTitle                            string
-	aboutVersion, aboutAuthor, aboutLicense, aboutRepo, aboutRuntime                string
+	states                                                                                 [4]string
+	waitingAndroid                                                                         string
+	start, stop, title, display, connect, connectAndroid, install, installADB, createError string
+	metrics                                                                                [3]string
+	rateLimit, lowerLimit, lowerLimitAndroid, effectiveLimit, saveError                    string
+	rateExplanation, rateExplanationAndroid, settingsHint, settingsHintAndroid             string
+	routeLost, deviceFmt, copyAddress, copied                                              string
+	languageFmt, systemLanguage, aboutButton, aboutTitle                                   string
+	aboutVersion, aboutAuthor, aboutLicense, aboutRepo, aboutRuntime                       string
 }
 
 var panelEnglish = panelStrings{
-	states: [4]string{"Idle", "Connecting", "Waiting for iPad", "Projecting"},
-	start:  "Start USB projection", stop: "Stop projection", title: "USB Projection",
+	states:         [4]string{"Idle", "Connecting", "Waiting for iPad", "Projecting"},
+	waitingAndroid: "Waiting for Android",
+	start:          "Start USB projection", stop: "Stop projection", title: "USB Projection",
 	display: "Windows primary display", connect: "Connect iPad by USB and open InkBridge.",
-	install:     "Install Apple Devices and check that its service is running.",
-	createError: "Could not open the projection panel. Use the command-line version.",
-	metrics:     [3]string{"Capture method", "Projection area", "Sending rate"},
-	rateLimit:   "Send rate limit", lowerLimit: "Uses the lower limit",
+	connectAndroid: "Connect Android by USB and enable USB debugging.",
+	install:        "Install Apple Devices and check that its service is running.",
+	installADB:     "Install Android SDK Platform-Tools and add adb to PATH.",
+	createError:    "Could not open the projection panel. Use the command-line version.",
+	metrics:        [3]string{"Capture method", "Projection area", "Sending rate"},
+	rateLimit:      "Send rate limit", lowerLimit: "Uses the lower limit", lowerLimitAndroid: "Uses the lower limit",
 	effectiveLimit: "Effective limit: %d fps", saveError: "Could not save settings",
-	rateExplanation: "Uses the lower PC/iPad limit. Static screens use fewer frames.",
-	settingsHint:    "Double-tap the iPad canvas for settings",
-	languageFmt:     "Language: %s", systemLanguage: "System",
+	rateExplanation:        "Uses the lower PC/iPad limit. Static screens use fewer frames.",
+	rateExplanationAndroid: "Uses the lower PC/Android limit. Static screens use fewer frames.",
+	settingsHint:           "Double-tap the iPad canvas for settings",
+	settingsHintAndroid:    "Double-tap Android canvas for settings",
+	routeLost:              "Android USB route lost. Reconnect the device by USB.",
+	deviceFmt:              "Device: %s", copyAddress: "Copy", copied: "Copied",
+	languageFmt: "Language: %s", systemLanguage: "System",
 	aboutButton: "About", aboutTitle: "About InkBridge",
 	aboutVersion: "Version", aboutAuthor: "Author", aboutLicense: "License",
 	aboutRepo: "Repository", aboutRuntime: "Third-party: Go runtime (BSD 3-Clause)",
 }
 
 var panelSimplifiedChinese = panelStrings{
-	states: [4]string{"未投影", "正在连接", "等待 iPad", "投影中"},
-	start:  "开始 USB 投影", stop: "停止投影", title: "USB 投影",
+	states:         [4]string{"未投影", "正在连接", "等待 iPad", "投影中"},
+	waitingAndroid: "等待 Android",
+	start:          "开始 USB 投影", stop: "停止投影", title: "USB 投影",
 	display: "Windows 主显示器", connect: "用数据线连接 iPad，打开 InkBridge。",
-	install:     "请安装 Apple Devices 并检查设备服务。",
-	createError: "无法创建投影面板。请使用命令行版。",
-	metrics:     [3]string{"采集方式", "投影区域", "实际发送"},
-	rateLimit:   "发送帧率上限", lowerLimit: "与 iPad 取较低值",
+	connectAndroid: "用数据线连接 Android，并开启 USB 调试。",
+	install:        "请安装 Apple Devices 并检查设备服务。",
+	installADB:     "请安装 Android Platform-Tools 并将 adb 加入 PATH。",
+	createError:    "无法创建投影面板。请使用命令行版。",
+	metrics:        [3]string{"采集方式", "投影区域", "实际发送"},
+	rateLimit:      "发送帧率上限", lowerLimit: "与 iPad 取较低值", lowerLimitAndroid: "与 Android 取较低值",
 	effectiveLimit: "当前生效上限 %d fps", saveError: "未能保存设置",
-	rateExplanation: "以电脑和 iPad 中较低的上限为准。画面静止时自动降帧。",
-	settingsHint:    "单指双击 iPad 画布打开设置",
-	languageFmt:     "语言：%s", systemLanguage: "跟随系统",
+	rateExplanation:        "以电脑和 iPad 中较低的上限为准。画面静止时自动降帧。",
+	rateExplanationAndroid: "以电脑和 Android 中较低的上限为准。画面静止时自动降帧。",
+	settingsHint:           "单指双击 iPad 画布打开设置",
+	settingsHintAndroid:    "单指双击 Android 画布打开设置",
+	routeLost:              "USB 链路已断开，请重新连接 Android。",
+	deviceFmt:              "设备：%s", copyAddress: "复制", copied: "已复制",
+	languageFmt: "语言：%s", systemLanguage: "跟随系统",
 	aboutButton: "关于", aboutTitle: "关于 InkBridge",
 	aboutVersion: "版本", aboutAuthor: "作者", aboutLicense: "许可证",
 	aboutRepo: "仓库地址", aboutRuntime: "第三方组件：Go 运行时（BSD 3-Clause）",
 }
 
 var panelTraditionalChinese = panelStrings{
-	states: [4]string{"未投影", "正在連線", "等待 iPad", "投影中"},
-	start:  "開始 USB 投影", stop: "停止投影", title: "USB 投影",
+	states:         [4]string{"未投影", "正在連線", "等待 iPad", "投影中"},
+	waitingAndroid: "等待 Android",
+	start:          "開始 USB 投影", stop: "停止投影", title: "USB 投影",
 	display: "Windows 主顯示器", connect: "使用傳輸線連接 iPad，開啟 InkBridge。",
-	install:     "請安裝 Apple Devices 並檢查裝置服務。",
-	createError: "無法開啟投影面板。請使用命令列版本。",
-	metrics:     [3]string{"擷取方式", "投影區域", "實際傳送"},
-	rateLimit:   "傳送影格率上限", lowerLimit: "與 iPad 取較低值",
+	connectAndroid: "使用傳輸線連接 Android，並開啟 USB 偵錯。",
+	install:        "請安裝 Apple Devices 並檢查裝置服務。",
+	installADB:     "請安裝 Android Platform-Tools 並將 adb 加入 PATH。",
+	createError:    "無法開啟投影面板。請使用命令列版本。",
+	metrics:        [3]string{"擷取方式", "投影區域", "實際傳送"},
+	rateLimit:      "傳送影格率上限", lowerLimit: "與 iPad 取較低值", lowerLimitAndroid: "與 Android 取較低值",
 	effectiveLimit: "目前生效上限 %d fps", saveError: "無法儲存設定",
-	rateExplanation: "以電腦和 iPad 中較低的上限為準。畫面靜止時自動降低影格率。",
-	settingsHint:    "以單指點兩下 iPad 畫布開啟設定",
-	languageFmt:     "語言：%s", systemLanguage: "跟隨系統",
+	rateExplanation:        "以電腦和 iPad 中較低的上限為準。畫面靜止時自動降低影格率。",
+	rateExplanationAndroid: "以電腦和 Android 中較低的上限為準。畫面靜止時自動降低影格率。",
+	settingsHint:           "以單指點兩下 iPad 畫布開啟設定",
+	settingsHintAndroid:    "以單指點兩下 Android 畫布開啟設定",
+	routeLost:              "USB 鏈路已中斷，請重新連接 Android。",
+	deviceFmt:              "裝置：%s", copyAddress: "複製", copied: "已複製",
+	languageFmt: "語言：%s", systemLanguage: "跟隨系統",
 	aboutButton: "關於", aboutTitle: "關於 InkBridge",
 	aboutVersion: "版本", aboutAuthor: "作者", aboutLicense: "授權條款",
 	aboutRepo: "儲存庫位址", aboutRuntime: "第三方元件：Go 執行環境（BSD 3-Clause）",

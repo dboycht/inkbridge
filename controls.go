@@ -13,14 +13,31 @@ import (
 type usbStatus struct {
 	state                         projectionState
 	device, backend, region, rate string
+	address                       string
 	effectiveFPS                  int
-	missingService                bool
+	missingService, missingADB    bool
+	routeLost                     bool
 }
 type usbControl struct {
 	limit   atomic.Int32
 	mu      sync.Mutex
 	current usbStatus
 	notify  func()
+}
+
+const (
+	targetIPad = iota
+	targetAndroid
+	targetCount
+)
+
+func nextTarget(t int) int { return (t + 1) % targetCount }
+
+func targetName(t int) string {
+	if t == targetAndroid {
+		return "Android"
+	}
+	return "iPad"
 }
 
 func (c *usbControl) snapshot() usbStatus { c.mu.Lock(); defer c.mu.Unlock(); return c.current }

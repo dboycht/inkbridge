@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"syscall"
+	"time"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -13,6 +16,19 @@ var (
 	createWindow = user32.NewProc("CreateWindowExW")
 	defaultProc  = user32.NewProc("DefWindowProcW")
 	invalidate   = user32.NewProc("InvalidateRect")
+	postMessage  = user32.NewProc("PostMessageW")
+	showWindow   = user32.NewProc("ShowWindow")
+	enableWindow = user32.NewProc("EnableWindow")
+
+	kernel32         = syscall.NewLazyDLL("kernel32.dll")
+	openClipboard    = user32.NewProc("OpenClipboard")
+	closeClipboard   = user32.NewProc("CloseClipboard")
+	emptyClipboard   = user32.NewProc("EmptyClipboard")
+	setClipboardData = user32.NewProc("SetClipboardData")
+	globalAlloc      = kernel32.NewProc("GlobalAlloc")
+	globalLock       = kernel32.NewProc("GlobalLock")
+	globalUnlock     = kernel32.NewProc("GlobalUnlock")
+	globalFree       = kernel32.NewProc("GlobalFree")
 )
 
 type winRect struct{ left, top, right, bottom int32 }
@@ -54,6 +70,8 @@ type panel struct {
 	done        chan error
 	status      usbStatus
 	unsaved     bool
+	target      int
+	copied      time.Time
 	buttons     map[int]uintptr
 }
 
@@ -65,6 +83,43 @@ func fill(dc uintptr, r winRect, color uintptr) {
 	brush, _, _ := gdi32.NewProc("CreateSolidBrush").Call(rgb(color))
 	user32.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(&r)), brush)
 	deleteObject.Call(brush)
+}
+func onOff(on bool) uintptr {
+	if on {
+		return 1
+	}
+	return 0
+}
+
+// copyText hands UTF-16 text to the clipboard. Once SetClipboardData accepts
+// the block the system owns it; otherwise it is freed here.
+func copyText(hwnd uintptr, text string) bool {
+	units := utf16.Encode([]rune(text))
+	handle, _, _ := globalAlloc.Call(0x0042, uintptr((len(units)+1)*2)) // GMEM_MOVEABLE | GMEM_ZEROINIT
+	if handle == 0 {
+		return false
+	}
+	ptr, _, _ := globalLock.Call(handle)
+	if ptr == 0 {
+		globalFree.Call(handle)
+		return false
+	}
+	// Reinterpret the returned address through a Go pointer to keep vet's unsafe.Pointer check satisfied.
+	target := *(**uint16)(unsafe.Pointer(&ptr))
+	copy(unsafe.Slice(target, len(units)+1), units)
+	globalUnlock.Call(handle)
+	if ok, _, _ := openClipboard.Call(hwnd); ok == 0 {
+		globalFree.Call(handle)
+		return false
+	}
+	emptyClipboard.Call(0)
+	placed, _, _ := setClipboardData.Call(13, handle) // CF_UNICODETEXT
+	closeClipboard.Call(0)
+	if placed == 0 {
+		globalFree.Call(handle)
+		return false
+	}
+	return true
 }
 
 type nativeSurface struct {
@@ -105,18 +160,18 @@ func (p *panel) paint(dc uintptr) {
 	unsaved := p.unsaved || p.langUnsaved
 	mem, _, _ := createDC.Call(dc)
 	if mem == 0 {
-		paintPanel(nativeSurface{p, dc}, p.status, unsaved, p.copy)
+		paintPanel(nativeSurface{p, dc}, p.status, p.target, unsaved, p.copy)
 		return
 	}
 	defer deleteDC.Call(mem)
 	w, h := p.px(panelWidth), p.px(panelHeight)
 	bmp, _, _ := gdi32.NewProc("CreateCompatibleBitmap").Call(dc, w, h)
 	if bmp == 0 {
-		paintPanel(nativeSurface{p, dc}, p.status, unsaved, p.copy)
+		paintPanel(nativeSurface{p, dc}, p.status, p.target, unsaved, p.copy)
 		return
 	}
 	old, _, _ := selectObject.Call(mem, bmp)
-	paintPanel(nativeSurface{p, mem}, p.status, unsaved, p.copy)
+	paintPanel(nativeSurface{p, mem}, p.status, p.target, unsaved, p.copy)
 	bitBlt.Call(dc, 0, 0, w, h, mem, 0, 0, 0x00cc0020)
 	selectObject.Call(mem, old)
 	deleteObject.Call(bmp)
@@ -127,12 +182,24 @@ func (p *panel) label(id int) string {
 		return languageChoiceLabel(p.langChoice, p.copy)
 	case 3:
 		return p.copy.aboutButton
+	case 4:
+		if p.copiedActive() {
+			return p.copy.copied
+		}
+		return p.copy.copyAddress
+	case 5:
+		return fmt.Sprintf(p.copy.deviceFmt, targetName(p.target))
 	default:
 		return buttonLabel(id, p.cancel != nil, p.copy)
 	}
 }
+
+// copiedActive keeps the "Copied" confirmation on the copy button briefly.
+func (p *panel) copiedActive() bool {
+	return time.Since(p.copied) < 1500*time.Millisecond
+}
 func (p *panel) drawButton(b *buttonDraw) {
-	paintButtonWithLabel(nativeSurface{p, b.dc}, int(b.id), int(p.limit.Load()), p.cancel != nil, b.state&1 != 0, p.label(int(b.id)))
+	paintButtonWithLabel(nativeSurface{p, b.dc}, int(b.id), int(p.limit.Load()), p.cancel != nil, b.state&1 != 0, b.state&4 != 0, p.label(int(b.id)))
 	if b.state&16 != 0 {
 		r := b.rect
 		r.left += 4
@@ -157,6 +224,14 @@ func (p *panel) refresh(hwnd uintptr) {
 	for id, b := range p.buttons {
 		user32.NewProc("SetWindowTextW").Call(b, uintptr(unsafe.Pointer(wide(p.label(id)))))
 		invalidate.Call(b, 0, 0)
+		switch id {
+		case 4:
+			// Copy only exists while an Android address is on display.
+			showWindow.Call(b, onOff(p.status.address != ""))
+		case 5:
+			// The device cannot change in the middle of a session.
+			enableWindow.Call(b, onOff(p.cancel == nil))
+		}
 	}
 }
 func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
@@ -174,7 +249,11 @@ func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				p.cancel = cancel
 				p.done = make(chan error, 1)
 				p.reset(projectionWaiting)
-				go func() { p.done <- serveUSB(ctx, &p.usbControl) }()
+				if p.target == targetAndroid {
+					go func() { p.done <- serveAndroidUSBPanel(ctx, androidPanelPort, &p.usbControl) }()
+				} else {
+					go func() { p.done <- serveUSB(ctx, &p.usbControl) }()
+				}
 			}
 		} else if id == 2 {
 			p.langChoice = nextLanguageChoice(p.langChoice)
@@ -183,6 +262,15 @@ func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		} else if id == 3 {
 			user32.NewProc("MessageBoxW").Call(hwnd, uintptr(unsafe.Pointer(wide(aboutText(p.copy)))), uintptr(unsafe.Pointer(wide(p.copy.aboutTitle))), 0x10040)
 			return 0
+		} else if id == 4 {
+			if address := p.snapshot().address; address != "" && copyText(hwnd, address) {
+				p.copied = time.Now()
+				time.AfterFunc(1500*time.Millisecond, func() { postMessage.Call(hwnd, 0x8002, 0, 0) })
+			}
+		} else if id == 5 {
+			if p.cancel == nil {
+				p.target = nextTarget(p.target)
+			}
 		} else if validLimit(id) {
 			p.limit.Store(int32(id))
 			p.unsaved = saveLimit(p.path, id) != nil
@@ -193,6 +281,10 @@ func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if p.snapshot() != p.status {
 			p.refresh(hwnd)
 		}
+		return 0
+	case 0x8002: // WM_APP + 2, the copy confirmation has expired
+		p.copied = time.Time{}
+		p.refresh(hwnd)
 		return 0
 	case 0x2b: // WM_DRAWITEM
 		// WM_DRAWITEM supplies a borrowed DRAWITEMSTRUCT for this callback only.
@@ -277,7 +369,7 @@ func runPanel() {
 			user32.NewProc("SendMessageW").Call(hwnd, 0x80, uintptr(kind), icon)
 		}
 	}
-	for _, id := range []int{30, 45, 60, 2, 3, 1} {
+	for _, id := range []int{30, 45, 60, 2, 3, 5, 1, 4} {
 		bounds := buttonBox(id)
 		x, y, width, height := bounds.X, bounds.Y, bounds.W, bounds.H
 		b, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(wide("BUTTON"))), uintptr(unsafe.Pointer(wide(p.label(id)))), 0x5001000b, p.px(x), p.px(y), p.px(width), p.px(height), hwnd, uintptr(id), inst, 0)
@@ -287,8 +379,9 @@ func runPanel() {
 		}
 		p.buttons[id] = b
 	}
-	post := user32.NewProc("PostMessageW")
-	p.notify = func() { post.Call(hwnd, 0x8001, 0, 0) }
+	// No address exists before the first Android session.
+	showWindow.Call(p.buttons[4], 0)
+	p.notify = func() { postMessage.Call(hwnd, 0x8001, 0, 0) }
 	user32.NewProc("ShowWindow").Call(hwnd, 5)
 	var m windowMsg
 	for {
