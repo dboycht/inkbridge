@@ -1,7 +1,6 @@
 package com.inkbridge.android
 
 import android.os.Build
-import android.view.inputmethod.EditorInfo
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,8 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -31,8 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -50,7 +45,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -69,21 +63,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.InterceptPlatformTextInput
-import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -141,25 +128,11 @@ internal fun InkBridgeWorkspace(
     page: WorkspacePage,
     backProgress: Float,
     onPage: (WorkspacePage) -> Unit,
-    address: String,
-    invalidAddress: Boolean,
-    onAddress: (String) -> Unit,
     status: Int,
     onConnect: () -> Unit,
     preferences: ProjectionPreferences,
     onChange: (ProjectionPreferences) -> Unit,
 ) {
-    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val focus = LocalFocusManager.current
-    val navigate: (WorkspacePage) -> Unit = {
-        focus.clearFocus()
-        onPage(it)
-    }
-    val connect: () -> Unit = {
-        focus.clearFocus()
-        onConnect()
-    }
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -177,25 +150,25 @@ internal fun InkBridgeWorkspace(
             )
         },
         bottomBar = {
-            if (!keyboardOpen) NavigationBar {
+            NavigationBar {
                 NavigationBarItem(
                     selected = page == WorkspacePage.Connection,
-                    onClick = { navigate(WorkspacePage.Connection) },
+                    onClick = { onPage(WorkspacePage.Connection) },
                     icon = { Icon(painterResource(R.drawable.ic_usb), contentDescription = null) },
                     label = { Text(stringResource(R.string.connection_tab)) },
                 )
                 NavigationBarItem(
                     selected = page == WorkspacePage.Settings,
-                    onClick = { navigate(WorkspacePage.Settings) },
+                    onClick = { onPage(WorkspacePage.Settings) },
                     icon = { Icon(painterResource(R.drawable.ic_tune), contentDescription = null) },
                     label = { Text(stringResource(R.string.settings_tab)) },
                 )
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (backProgress > 0f && page == WorkspacePage.Settings) {
-                ConnectionScreen(address, invalidAddress, onAddress, status, connect, Modifier.clearAndSetSemantics { })
+                ConnectionScreen(status, onConnect, Modifier.clearAndSetSemantics { })
             }
             AnimatedContent(
                 targetState = page,
@@ -211,7 +184,7 @@ internal fun InkBridgeWorkspace(
                 label = "workspace page",
             ) { destination ->
                 when (destination) {
-                    WorkspacePage.Connection -> ConnectionScreen(address, invalidAddress, onAddress, status, connect)
+                    WorkspacePage.Connection -> ConnectionScreen(status, onConnect)
                     WorkspacePage.Settings -> PageColumn {
                         Text(
                             stringResource(R.string.settings),
@@ -238,14 +211,7 @@ private fun PageColumn(modifier: Modifier = Modifier, maxContentWidth: Dp = 640.
 }
 
 @Composable
-private fun ConnectionScreen(
-    address: String,
-    invalidAddress: Boolean,
-    onAddress: (String) -> Unit,
-    status: Int,
-    onConnect: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+private fun ConnectionScreen(status: Int, onConnect: () -> Unit, modifier: Modifier = Modifier) {
     val connecting = status == R.string.connecting
     val connectionError = status.takeUnless { it == R.string.disconnected || connecting }
     PageColumn(modifier, maxContentWidth = 800.dp) {
@@ -254,12 +220,12 @@ private fun ConnectionScreen(
             if (maxWidth >= 600.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     ConnectionOverview(headerStatus, Modifier.weight(0.9f))
-                    ConnectionForm(address, invalidAddress, onAddress, connecting, connectionError, onConnect, Modifier.weight(1.1f))
+                    ConnectionForm(connecting, connectionError, onConnect, Modifier.weight(1.1f))
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     ConnectionOverview(headerStatus, Modifier.fillMaxWidth())
-                    ConnectionForm(address, invalidAddress, onAddress, connecting, connectionError, onConnect, Modifier.fillMaxWidth())
+                    ConnectionForm(connecting, connectionError, onConnect, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -292,15 +258,7 @@ private fun ConnectionOverview(status: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ConnectionForm(
-    address: String,
-    invalidAddress: Boolean,
-    onAddress: (String) -> Unit,
-    connecting: Boolean,
-    connectionError: Int?,
-    onConnect: () -> Unit,
-    modifier: Modifier,
-) {
+private fun ConnectionForm(connecting: Boolean, connectionError: Int?, onConnect: () -> Unit, modifier: Modifier) {
     OutlinedCard(
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -308,7 +266,6 @@ private fun ConnectionForm(
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.connection_hint), style = MaterialTheme.typography.bodyMedium)
-            ConnectionAddressField(address, onAddress, !connecting, invalidAddress, onConnect)
             if (connectionError != null) {
                 Text(
                     stringResource(connectionError),
@@ -320,44 +277,6 @@ private fun ConnectionForm(
                 Text(stringResource(if (connecting) R.string.disconnect else R.string.connect))
             }
         }
-    }
-}
-
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-private fun ConnectionAddressField(
-    address: String,
-    onAddress: (String) -> Unit,
-    enabled: Boolean,
-    invalidAddress: Boolean,
-    onConnect: () -> Unit,
-) {
-    val privateInput = remember {
-        PlatformTextInputInterceptor { request, next ->
-            next.startInputMethod { info ->
-                request.createInputConnection(info).also {
-                    info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-                }
-            }
-        }
-    }
-    InterceptPlatformTextInput(privateInput) {
-        OutlinedTextField(
-            value = address,
-            onValueChange = onAddress,
-            label = { Text(stringResource(R.string.address_hint)) },
-            enabled = enabled,
-            singleLine = true,
-            isError = invalidAddress,
-            supportingText = if (invalidAddress) ({ Text(stringResource(R.string.invalid_address)) }) else null,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Go,
-                autoCorrectEnabled = false,
-            ),
-            keyboardActions = KeyboardActions(onGo = { onConnect() }),
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }
 

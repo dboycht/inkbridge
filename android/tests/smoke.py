@@ -22,11 +22,12 @@ root = Path(__file__).resolve().parent
 sdk = Path(os.environ["ANDROID_HOME"])
 adb = [str(sdk / "platform-tools/adb"), "-s", sys.argv[1]]
 desktop_width, desktop_height = 2560, 1600
+device_port = 48769  # InkBridge on Android always connects here through adb reverse.
+component = "com.inkbridge.android/.MainActivity"
 views = []
 events = []
 disconnected = threading.Event()
 pressed = threading.Event()
-link = "1" * 32
 canvas_label = "Windows desktop. Activate to open projection settings."
 
 
@@ -47,10 +48,9 @@ class Host(socketserver.StreamRequestHandler):
     disable_nagle_algorithm = True
 
     def handle(self):
-        if self.rfile.read(32) != link.encode("ascii"):
-            return
         self.server.active = self.request
         views.clear()
+        # USB is physically private, so the host greets first without a key.
         self.wfile.write(b"IBU1" + struct.pack(">II", desktop_width, desktop_height))
         previous = None
         last_frame = 0
@@ -98,13 +98,12 @@ def command(*args):
 @contextmanager
 def usb_test_host():
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Host) as server:
-        port = command("reverse", "--no-rebind", "tcp:0", f"tcp:{server.server_address[1]}").strip()
-        assert port.isdecimal(), "ADB reverse did not return its assigned port"
+        command("reverse", f"tcp:{device_port}", f"tcp:{server.server_address[1]}")
         server.active = None
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield server, port
+            yield server
         finally:
             active = server.active
             if active is not None:
@@ -114,7 +113,7 @@ def usb_test_host():
                     pass
             server.shutdown()
             thread.join()
-            command("reverse", "--remove", f"tcp:{port}")
+            command("reverse", "--remove", f"tcp:{device_port}")
 
 
 def install_helper():
@@ -165,8 +164,7 @@ def tap(label):
     command("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
-def connect():
-    tap("Connect")
+def wait_canvas():
     for _ in range(5):
         nodes = list(ui().iter("node"))
         if any(node.get("content-desc") == canvas_label for node in nodes):
@@ -177,6 +175,17 @@ def connect():
                 command("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
                 break
     raise AssertionError("The projected desktop did not appear")
+
+
+def connect():
+    tap("Connect")
+    wait_canvas()
+
+
+# Windows sends this launch once adb reverse is ready, so nothing needs tapping on the phone.
+def launch_from_windows():
+    assert "Status: ok" in command("shell", "am", "start", "-W", "-n", component, "--ez", "autoconnect", "true")
+    wait_canvas()
 
 
 def pan(draw):
@@ -200,15 +209,12 @@ def swipe(end_x, end_y):
 
 assert command("shell", "getprop", "ro.kernel.qemu").strip() == "1"
 assert command("shell", "getprop", "sys.boot_completed").strip() == "1"
-with usb_test_host() as (server, port):
+with usb_test_host() as server:
     assert "Success" in command("install", "-r", sys.argv[2])
     install_helper()
     command("shell", "am", "force-stop", "com.inkbridge.android")
     command("shell", "wm", "dismiss-keyguard")
-    assert "Status: ok" in command("shell", "am", "start", "-W", "-n", "com.inkbridge.android/.MainActivity")
-    tap("android.widget.EditText")
-    assert find("android.widget.EditText").get("focused") == "true"
-    command("shell", f"input text 'inkbridge://127.0.0.1:{port}/#{link}'")
+    assert "Status: ok" in command("shell", "am", "start", "-W", "-n", component)
     connect()
 
     canvas = next(n for n in ui().iter("node") if n.get("content-desc", "").startswith("Windows desktop."))
@@ -283,5 +289,11 @@ with usb_test_host() as (server, port):
     command("shell", "input", "keyevent", "3")
     assert disconnected.wait(3)
     assert not pressed.is_set()
-    command("shell", "rm", "/data/local/tmp/inkbridge-smoke.xml")
     print("Background disconnect during an active drag passed.")
+
+    launch_from_windows()
+    print("Launch from Windows auto-connects an app in the background.")
+    command("shell", "am", "force-stop", "com.inkbridge.android")
+    launch_from_windows()
+    print("Launch from Windows auto-connects a cold app.")
+    command("shell", "rm", "/data/local/tmp/inkbridge-smoke.xml")

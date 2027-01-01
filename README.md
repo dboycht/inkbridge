@@ -8,7 +8,7 @@ Windows 投影面板、iPad App、Android App 和 Safari 查看页支持简体�
 
 ## USB 投影与设置
 
-1. 在 Windows 11 x64 安装 Apple Devices，解压后双击 `InkBridge.exe`。面板默认不共享桌面。用数据线连接 iPad，解锁并按提示信任电脑，打开 iPad 上的 InkBridge，点击电脑上的「开始 USB 投影」。停止投影或关闭窗口会结束共享。连接 Android 时，电脑需安装 Android SDK Platform-Tools（`adb` 在 PATH），手机开启 USB 调试并授权；点面板标题右侧的「设备」切到 Android，再点「开始 USB 投影」，面板显示 `inkbridge://` 地址，点「复制」后粘贴到手机 App 的连接页。
+1. 在 Windows 11 x64 安装 Apple Devices，解压后双击 `InkBridge.exe`。面板默认不共享桌面。用数据线连接 iPad，解锁并按提示信任电脑，打开 iPad 上的 InkBridge，点击电脑上的「开始 USB 投影」。停止投影或关闭窗口会结束共享。连接 Android 时，电脑需安装 Android SDK Platform-Tools（`adb` 在 PATH），手机开启 USB 调试并授权；点面板标题右侧的「设备」切到 Android，再点「开始 USB 投影」，手机上的 InkBridge 会自动打开并连接。
 2. Windows 面板用 30、45、60 fps 三档设置发送上限，保存在 `%APPDATA%\InkBridge\usb-fps.txt`。面板显示实际采集方式、区域和每 5 秒平均发送帧率。「关于」按钮显示版本号（读取自 `version.txt`）、许可证（MIT）、作者 `Mizuki` 与仓库地址。独立客户端单进程运行，命令行版 `InkBridge-CLI.exe` 仅供需要日志、诊断或无线模式时使用，勿同时启动两个 USB 主机；`InkBridge-CLI.exe -version`（或 `--version`）打印版本号。
 3. 投影后用一根手指快速轻点画布两下打开菜单，单次轻点不操作。单指拖动平移，Pencil 书写。菜单可切换 1× 至 4× 像素倍率，默认 2×。两端发送上限实时取较低值。轻点「完成」收起菜单。等待连接时可点「投影设置」预设参数。
 4. 帧率和调试叠加可独立开关。帧率为 iPad 每秒解码完成的图片数，包含保活帧，不代表屏幕刷新率。调试信息显示接收帧率、吞吐、平均解码耗时、采样期间被新帧替换的待解码帧数和投影坐标。「关于」列出版本、构建号和手势。
@@ -27,10 +27,10 @@ Windows 投影面板、iPad App、Android App 和 Safari 查看页支持简体�
 ## Android USB 连接
 
 1. 在 Windows 安装 Android SDK Platform-Tools，确认 PowerShell 可以运行 `adb`。Android 打开 USB 调试，通过数据线连接 Windows，解锁手机并允许这台电脑调试。
-2. 在 Windows 运行 `.\InkBridge-CLI.exe -android-usb`。主机会通过 USB 建立 ADB reverse，只在 Windows 回环地址监听。把控制台打印的完整 `inkbridge://` 地址粘贴到 Android App，再点「连接」。连接后画面与输入在同一条 USB 上双向持续传输。Windows 复用 iPad 的 DXGI／GDI 可见区域采集、无损 PNG 编码和逐点输入。Android 保留笔迹采样，只在解码跟不上时跳过等待显示的旧画面。
+2. 在 Windows 运行 `.\InkBridge-CLI.exe -android-usb`，或在面板把「设备」切到 Android 后点「开始 USB 投影」。主机会通过 USB 建立固定端口的 ADB reverse，只在 Windows 回环地址监听，并自动在手机上打开 InkBridge 完成连接，手机上不需要输入任何地址；也可以在手机 App 点「连接」。USB 链路本身可信，两端不交换密钥。连接后画面与输入在同一条 USB 上双向持续传输。Windows 复用 iPad 的 DXGI／GDI 可见区域采集、无损 PNG 编码和逐点输入。Android 保留笔迹采样，只在解码跟不上时跳过等待显示的旧画面。
 3. **单指拖动**模拟按住 Windows 鼠标左键拖动，抬起即释放。**单指双击**打开「投影设置」，单次轻触不发送输入。**双指拖动**平移画面，放大后可以查看桌面其他位置。
 4. 倍率为 1× 至 4×，默认 2×。每个 Windows 像素在 1× 对应 Android 的 1×1 物理像素，在 2× 对应 2×2，其余倍率依此类推。桌面超出屏幕时可双指平移，桌面尺寸较小的方向会居中。帧率上限为 30、45 或 60 fps，默认 60 fps。实际解码帧率随桌面变化、设备和网络而异。
-5. 未连接时可以从底部导航进入「设置」。全屏投影时双击画布，可打开设置、查看诊断或断开投影。诊断里的 PNG 接收速率统计压缩画面数据量，持续书写时应同时观察接收帧率、解码耗时和跳过帧数。App 切到后台时结束会话。重新插上同一台手机后，保持 Windows CLI 运行，待反向端口恢复后在 App 点「连接」即可沿用原地址。按 Windows 控制台的 `Ctrl+C` 可停止分享。
+5. 未连接时可以从底部导航进入「设置」。全屏投影时双击画布，可打开设置、查看诊断或断开投影。诊断里的 PNG 接收速率统计压缩画面数据量，持续书写时应同时观察接收帧率、解码耗时和跳过帧数。App 切到后台时结束会话。重新插上同一台手机后，保持 Windows 运行，待反向端口恢复后 InkBridge 会再次自动打开并连接。按 Windows 控制台的 `Ctrl+C` 可停止分享。
 
 ### Android 安装与构建
 
@@ -42,7 +42,7 @@ mkdir -p out
 cp android/app/build/outputs/apk/debug/app-debug.apk out/InkBridge-Android.apk
 ```
 
-将生成的调试版 `out/InkBridge-Android.apk` 安装到 Android 8.0 或更新设备后，按上面的 USB 连接步骤输入 Windows CLI 打印的完整地址。
+将生成的调试版 `out/InkBridge-Android.apk` 安装到 Android 8.0 或更新设备后，按上面的 USB 连接步骤操作。此版本需要同版本的 Windows 主机。
 
 `./android/gradlew -p android :app:assembleRelease` 生成启用了 R8 和资源压缩的 Release APK。为真机分发时需使用发布签名。
 

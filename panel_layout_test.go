@@ -34,14 +34,11 @@ func (c layoutCheck) curve(color, width int, coords ...int) {
 }
 func TestPanelLayout(t *testing.T) {
 	check := layoutCheck{t, box{0, 0, panelWidth, panelHeight}}
-	address := "inkbridge://127.0.0.1:43403/#" + strings.Repeat("a1b2", 8)
 	statuses := []usbStatus{
 		{state: projectionIdle, effectiveFPS: 60},
 		{state: projectionConnecting},
 		{state: projectionWaiting},
 		{state: projectionActive, effectiveFPS: 60, device: "GPU"},
-		{state: projectionWaiting, address: address},
-		{state: projectionActive, effectiveFPS: 60, address: address},
 		{state: projectionWaiting, missingADB: true},
 		{state: projectionWaiting, missingService: true},
 		{state: projectionWaiting, routeLost: true},
@@ -52,7 +49,7 @@ func TestPanelLayout(t *testing.T) {
 				paintPanel(check, s, target, false, copy)
 				paintPanel(check, s, target, true, copy)
 			}
-			ids := []int{1, 2, 3, 4, 5, 30, 45, 60}
+			ids := []int{1, 2, 3, 5, 30, 45, 60}
 			for i, id := range ids {
 				b := buttonBox(id)
 				check.check(b)

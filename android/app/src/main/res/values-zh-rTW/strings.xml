@@ -8,10 +8,8 @@
     <string name="disconnected">已中斷連線</string>
     <string name="connecting">正在連線</string>
     <string name="projecting">正在投影</string>
-    <string name="connection_hint">用 USB 傳輸線連接 Android 和 Windows，然後貼上 InkBridge-CLI.exe 顯示的完整網址。</string>
-    <string name="address_hint">Windows 連線網址</string>
-    <string name="invalid_address">請輸入完整的 USB 網址，包含連接埠與 # 後面的金鑰。</string>
-    <string name="connection_failed">USB 連線失敗，請檢查傳輸線、Windows 主機及完整網址。</string>
+    <string name="connection_hint">用 USB 傳輸線連接 Android 和 Windows，然後點「連線」。</string>
+    <string name="connection_failed">USB 連線失敗，請檢查傳輸線，並確認 Windows 已開始共用。</string>
     <string name="input_backlog">USB 輸入佇列已滿，請重新連線。</string>
     <string name="input_closed">Windows 輸入連線已中斷。</string>
     <string name="video_closed">Windows 畫面連線已中斷。</string>

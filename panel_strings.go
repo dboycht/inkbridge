@@ -31,7 +31,7 @@ type panelStrings struct {
 	metrics                                                                                [3]string
 	rateLimit, lowerLimit, lowerLimitAndroid, effectiveLimit, saveError                    string
 	rateExplanation, rateExplanationAndroid, settingsHint, settingsHintAndroid             string
-	routeLost, deviceFmt, copyAddress, copied                                              string
+	routeLost, deviceFmt                                                                   string
 	languageFmt, systemLanguage, aboutButton, aboutTitle                                   string
 	aboutVersion, aboutAuthor, aboutLicense, aboutRepo, aboutRuntime                       string
 }
@@ -53,8 +53,8 @@ var panelEnglish = panelStrings{
 	settingsHint:           "Double-tap the iPad canvas for settings",
 	settingsHintAndroid:    "Double-tap Android canvas for settings",
 	routeLost:              "Android USB route lost. Reconnect the device by USB.",
-	deviceFmt:              "Device: %s", copyAddress: "Copy", copied: "Copied",
-	languageFmt: "Language: %s", systemLanguage: "System",
+	deviceFmt:              "Device: %s",
+	languageFmt:            "Language: %s", systemLanguage: "System",
 	aboutButton: "About", aboutTitle: "About InkBridge",
 	aboutVersion: "Version", aboutAuthor: "Author", aboutLicense: "License",
 	aboutRepo: "Repository", aboutRuntime: "Third-party: Go runtime (BSD 3-Clause)",
@@ -77,8 +77,8 @@ var panelSimplifiedChinese = panelStrings{
 	settingsHint:           "单指双击 iPad 画布打开设置",
 	settingsHintAndroid:    "单指双击 Android 画布打开设置",
 	routeLost:              "USB 链路已断开，请重新连接 Android。",
-	deviceFmt:              "设备：%s", copyAddress: "复制", copied: "已复制",
-	languageFmt: "语言：%s", systemLanguage: "跟随系统",
+	deviceFmt:              "设备：%s",
+	languageFmt:            "语言：%s", systemLanguage: "跟随系统",
 	aboutButton: "关于", aboutTitle: "关于 InkBridge",
 	aboutVersion: "版本", aboutAuthor: "作者", aboutLicense: "许可证",
 	aboutRepo: "仓库地址", aboutRuntime: "第三方组件：Go 运行时（BSD 3-Clause）",
@@ -101,8 +101,8 @@ var panelTraditionalChinese = panelStrings{
 	settingsHint:           "以單指點兩下 iPad 畫布開啟設定",
 	settingsHintAndroid:    "以單指點兩下 Android 畫布開啟設定",
 	routeLost:              "USB 鏈路已中斷，請重新連接 Android。",
-	deviceFmt:              "裝置：%s", copyAddress: "複製", copied: "已複製",
-	languageFmt: "語言：%s", systemLanguage: "跟隨系統",
+	deviceFmt:              "裝置：%s",
+	languageFmt:            "語言：%s", systemLanguage: "跟隨系統",
 	aboutButton: "關於", aboutTitle: "關於 InkBridge",
 	aboutVersion: "版本", aboutAuthor: "作者", aboutLicense: "授權條款",
 	aboutRepo: "儲存庫位址", aboutRuntime: "第三方元件：Go 執行環境（BSD 3-Clause）",

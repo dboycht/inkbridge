@@ -30,8 +30,6 @@ func buttonBox(id int) box {
 		return box{24, 356, 260, 32}
 	case 3:
 		return box{336, 356, 120, 32}
-	case 4:
-		return box{384, 115, 72, 26}
 	case 5:
 		return box{300, 84, 156, 30}
 	default:
@@ -44,9 +42,6 @@ func buttonLabel(id int, running bool, copy *panelStrings) string {
 	}
 	if id == 2 {
 		return languageChoiceLabel(langSystem, copy)
-	}
-	if id == 4 {
-		return copy.copyAddress
 	}
 	if id == 5 {
 		return fmt.Sprintf(copy.deviceFmt, targetName(targetIPad))
@@ -94,20 +89,13 @@ func paintPanel(c surface, s usbStatus, target int, unsaved bool, copy *panelStr
 		sub = copy.installADB
 	case android && s.routeLost:
 		sub = copy.routeLost
-	case android && s.address != "":
-		sub = s.address
 	case s.state == projectionActive:
 		sub = s.device
 		if sub == "" {
 			sub = copy.display
 		}
 	}
-	// Leave room for the copy button beside an Android address.
-	subWidth := 432
-	if android && s.address != "" {
-		subWidth = 348
-	}
-	c.text(box{24, 117, subWidth, 24}, sub, 14, 400, muted, 0)
+	c.text(box{24, 117, 432, 24}, sub, 14, 400, muted, 0)
 	for i, t := range copy.metrics {
 		x := 24 + i*150
 		val := []string{s.backend, s.region, s.rate}[i]

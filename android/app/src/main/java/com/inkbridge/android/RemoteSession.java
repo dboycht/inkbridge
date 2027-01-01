@@ -10,13 +10,14 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 
 final class RemoteSession {
     static final int HOST_FPS = 60;
+    // adb reverse always exposes the Windows host on this loopback port.
+    static final int USB_PORT = 48769;
     private static final int MAX_FRAME = 32 << 20;
     private static final int MAX_INPUT_QUEUE = 128;
     private static final int MAX_INPUT_BATCH = 64;
@@ -35,25 +36,9 @@ final class RemoteSession {
 
     record Frame(Bitmap bitmap, int x, int y, int limit) {}
 
-    record Address(int port, String key) {
-        static Address parse(String input) {
-            URI uri = URI.create(input.trim());
-            String key = uri.getRawFragment();
-            int port = uri.getPort();
-            if (!"inkbridge".equalsIgnoreCase(uri.getScheme()) || !"127.0.0.1".equals(uri.getHost())
-                    || uri.getRawUserInfo() != null || uri.getRawQuery() != null
-                    || !uri.getRawPath().matches("/?") || key == null || !key.matches("[0-9a-f]{32}")
-                    || port < 1 || port > 65535) {
-                throw new IllegalArgumentException();
-            }
-            return new Address(port, key);
-        }
-    }
-
     private record Input(String kind, float x, float y) {}
     private record InputBatch(Viewport viewport, int fps, byte[] bytes) {}
 
-    private final Address address;
     private final Listener listener;
     private final ArrayDeque<Input> events = new ArrayDeque<>();
     private final Object frames = new Object();
@@ -65,8 +50,7 @@ final class RemoteSession {
     private int received, skipped;
     private long receivedBytes;
 
-    RemoteSession(Address address, int fps, Listener listener) {
-        this.address = address;
+    RemoteSession(int fps, Listener listener) {
         this.fps = fps;
         this.listener = listener;
     }
@@ -137,12 +121,12 @@ final class RemoteSession {
         }
         boolean connected = false;
         try {
-            active.connect(new InetSocketAddress("127.0.0.1", address.port()), 2500);
+            active.connect(new InetSocketAddress("127.0.0.1", USB_PORT), 2500);
             active.setTcpNoDelay(true);
             active.setSoTimeout(2500);
             OutputStream output = active.getOutputStream();
-            output.write(address.key().getBytes(StandardCharsets.US_ASCII));
             DataInputStream input = new DataInputStream(new BufferedInputStream(active.getInputStream(), 64 * 1024));
+            // The USB link is physically private, so Windows greets first without a key.
             if (input.readInt() != 0x49425531) throw new IOException();
             int width = input.readInt(), height = input.readInt();
             if (width <= 0 || height <= 0 || width > 65535 || height > 65535) throw new IOException();

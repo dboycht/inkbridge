@@ -20,12 +20,14 @@ const (
 	androidUSBHandshakeTimeout = 3 * time.Second
 	androidUSBReverseInterval  = 2 * time.Second
 	androidPanelPort           = 8765
+	// The Android app always connects to this device-side port of the adb reverse tunnel.
+	androidUSBDevicePort = 48769
+	androidAppComponent  = "com.inkbridge.android/.MainActivity"
 )
 
 type androidUSBReverse struct {
 	adb, serial string
 	local       string
-	port        int
 	owned       bool
 }
 
@@ -53,24 +55,14 @@ func serveAndroidUSB(ctx context.Context, port int, control *usbControl) error {
 	defer listener.Close()
 	stopListener := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stopListener()
-	key, err := newKey()
-	if err != nil {
-		return fmt.Errorf("create Android USB connection key: %w", err)
-	}
 	reverse, err := openAndroidUSBReverse(ctx, port)
 	if err != nil {
 		return err
 	}
 	defer reverse.close()
-	address := fmt.Sprintf("inkbridge://127.0.0.1:%d/#%s", reverse.port, key)
-	// The address survives every state change so the panel can offer it for copying.
-	setAddress := func(state projectionState) {
-		control.change(func(s *usbStatus) { *s = usbStatus{state: state, address: address} })
-	}
-	setAddress(projectionWaiting)
 	fmt.Printf("InkBridge %s | Android USB | native pixels, lossless PNG | up to %d fps\n", strings.TrimSpace(version), control.limit.Load())
-	fmt.Printf("Open this address in InkBridge on Android:\n  %s\n", address)
-	fmt.Println("Ctrl+C stops sharing.")
+	fmt.Println("InkBridge on Android opens and connects by itself. Ctrl+C stops sharing.")
+	launchAndroidApp(ctx, reverse)
 	waitingForRoute := false
 	for {
 		if err := listener.SetDeadline(time.Now().Add(androidUSBReverseInterval)); err != nil {
@@ -94,25 +86,33 @@ func serveAndroidUSB(ctx context.Context, port int, control *usbControl) error {
 					if waitingForRoute {
 						fmt.Printf("Waiting for Android USB route: %v\n", err)
 					} else {
-						fmt.Println("Android USB route ready. Reopen the same address on Android.")
+						fmt.Println("Android USB route ready. Reopening InkBridge on Android.")
+						launchAndroidApp(ctx, reverse)
 					}
 				}
 				continue
 			}
 			return err
 		}
-		err = authenticateAndroidUSB(ctx, conn, key)
-		if err == nil {
-			setAddress(projectionConnecting)
-			err = streamUSBWithGreeting(ctx, conn, control, writeAndroidUSBGreeting)
-			if ctx.Err() == nil {
-				setAddress(projectionWaiting)
-			}
+		// The USB link is physically private, so no key is exchanged; the host greets first.
+		control.reset(projectionConnecting)
+		err = streamUSBWithGreeting(ctx, conn, control, writeAndroidUSBGreeting)
+		if ctx.Err() == nil {
+			control.reset(projectionWaiting)
 		}
 		_ = conn.Close()
 		if ctx.Err() == nil && err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 			fmt.Printf("Android USB connection ended: %v\n", err)
 		}
+	}
+}
+
+// launchAndroidApp brings the app forward and asks it to connect, so starting
+// the share on Windows needs nothing on the phone.
+func launchAndroidApp(ctx context.Context, r *androidUSBReverse) {
+	output, err := exec.CommandContext(ctx, r.adb, "-s", r.serial, "shell", "am", "start", "-n", androidAppComponent, "--ez", "autoconnect", "true").CombinedOutput()
+	if err != nil {
+		fmt.Printf("Open InkBridge on Android and tap Connect. (%s)\n", strings.TrimSpace(string(output)))
 	}
 }
 
@@ -153,19 +153,15 @@ func openAndroidUSBReverse(ctx context.Context, port int) (*androidUSBReverse, e
 		return nil, fmt.Errorf("connect one Android device by USB, enable USB debugging, and accept its authorization prompt")
 	}
 	local := "tcp:" + strconv.Itoa(port)
-	reverseOutput, err := exec.CommandContext(setupCtx, adb, "-s", serial, "reverse", "--no-rebind", "tcp:0", local).Output()
-	if err != nil {
+	// A fixed device port keeps the app free of any address; rebind replaces a stale mapping.
+	if err := exec.CommandContext(setupCtx, adb, "-s", serial, "reverse", "tcp:"+strconv.Itoa(androidUSBDevicePort), local).Run(); err != nil {
 		return nil, fmt.Errorf("configure ADB reverse on the USB device: %w", err)
 	}
-	devicePort, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(string(reverseOutput)), "tcp:"))
-	if err != nil || devicePort < 1 || devicePort > 65535 {
-		return nil, fmt.Errorf("ADB reverse did not return a valid device port; update Android SDK Platform-Tools")
-	}
-	return &androidUSBReverse{adb: adb, serial: serial, local: local, port: devicePort, owned: true}, nil
+	return &androidUSBReverse{adb: adb, serial: serial, local: local, owned: true}, nil
 }
 
 func (r *androidUSBReverse) deviceEndpoint() string {
-	return "tcp:" + strconv.Itoa(r.port)
+	return "tcp:" + strconv.Itoa(androidUSBDevicePort)
 }
 
 func (r *androidUSBReverse) target(ctx context.Context) (string, error) {
@@ -187,12 +183,8 @@ func (r *androidUSBReverse) ensure(ctx context.Context) error {
 	if err != nil || target == r.local {
 		return err
 	}
-	r.owned = false
-	if target != "" {
-		return fmt.Errorf("device port %d belongs to another ADB reverse mapping", r.port)
-	}
-	if err := exec.CommandContext(ctx, r.adb, "-s", r.serial, "reverse", "--no-rebind", r.deviceEndpoint(), r.local).Run(); err != nil {
-		return fmt.Errorf("restore reverse mapping to device port %d: %w", r.port, err)
+	if err := exec.CommandContext(ctx, r.adb, "-s", r.serial, "reverse", r.deviceEndpoint(), r.local).Run(); err != nil {
+		return fmt.Errorf("restore reverse mapping to device port %d: %w", androidUSBDevicePort, err)
 	}
 	r.owned = true
 	return nil
@@ -207,22 +199,6 @@ func (r *androidUSBReverse) close() {
 	if target, err := r.target(ctx); err == nil && target == r.local {
 		_ = exec.CommandContext(ctx, r.adb, "-s", r.serial, "reverse", "--remove", r.deviceEndpoint()).Run()
 	}
-}
-
-func authenticateAndroidUSB(ctx context.Context, conn net.Conn, key string) error {
-	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stopClose()
-	if err := conn.SetReadDeadline(time.Now().Add(androidUSBHandshakeTimeout)); err != nil {
-		return err
-	}
-	var provided [32]byte
-	if _, err := io.ReadFull(conn, provided[:]); err != nil {
-		return err
-	}
-	if !equalKey(key, string(provided[:])) {
-		return fmt.Errorf("invalid Android USB connection key")
-	}
-	return nil
 }
 
 func writeAndroidUSBGreeting(conn net.Conn, screen *desktop) error {

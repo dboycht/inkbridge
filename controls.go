@@ -13,7 +13,6 @@ import (
 type usbStatus struct {
 	state                         projectionState
 	device, backend, region, rate string
-	address                       string
 	effectiveFPS                  int
 	missingService, missingADB    bool
 	routeLost                     bool

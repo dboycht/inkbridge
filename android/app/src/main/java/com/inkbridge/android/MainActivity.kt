@@ -1,5 +1,6 @@
 package com.inkbridge.android
 
+import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
@@ -26,9 +27,6 @@ class MainActivity : ComponentActivity() {
     private var generation = 0
     private var projectionArea = "\u2014"
 
-    // The connection address contains a session key. Keep it in memory only.
-    private var address by mutableStateOf("")
-    private var invalidAddress by mutableStateOf(false)
     private var status by mutableIntStateOf(R.string.disconnected)
     private var page by mutableStateOf(WorkspacePage.Connection)
     private var settings by mutableStateOf(ProjectionPreferences())
@@ -95,9 +93,6 @@ class MainActivity : ComponentActivity() {
                         page = page,
                         backProgress = backProgress,
                         onPage = { page = it },
-                        address = address,
-                        invalidAddress = invalidAddress,
-                        onAddress = { address = it; invalidAddress = false },
                         status = status,
                         onConnect = ::toggleConnection,
                         preferences = settings,
@@ -106,23 +101,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if (savedInstanceState == null) autoConnect(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        autoConnect(intent)
+    }
+
+    // Windows starts the share with this extra after adb reverse is ready.
+    private fun autoConnect(intent: Intent) {
+        if (intent.getBooleanExtra("autoconnect", false) && session == null) connect()
     }
 
     private fun toggleConnection() {
-        if (session != null) {
-            disconnect()
-            return
-        }
-        val target = try {
-            RemoteSession.Address.parse(address)
-        } catch (_: IllegalArgumentException) {
-            invalidAddress = true
-            return
-        }
-        invalidAddress = false
+        if (session != null) disconnect() else connect()
+    }
+
+    private fun connect() {
         status = R.string.connecting
         val id = ++generation
-        session = RemoteSession(target, settings.fps, object : RemoteSession.Listener {
+        session = RemoteSession(settings.fps, object : RemoteSession.Listener {
             private val pending = AtomicReference<VideoUpdate>()
 
             override fun onDesktop(width: Int, height: Int) {
