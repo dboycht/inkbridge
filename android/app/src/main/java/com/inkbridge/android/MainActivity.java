@@ -3,7 +3,6 @@ package com.inkbridge.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
@@ -12,6 +11,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -25,12 +25,16 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 public final class MainActivity extends Activity implements ProjectionView.Listener {
-    private static final int[] FPS_OPTIONS = {10, 15, RemoteSession.HOST_FPS};
+    private static final int[] FPS_OPTIONS = {30, 45, RemoteSession.HOST_FPS};
     private static final int[] SCALE_OPTIONS = {1, 2, 3, 4};
     private static final int DEFAULT_SCALE = 2;
 
     private SharedPreferences prefs;
+    private LinearLayout root;
+    private LinearLayout header;
     private ProjectionView projection;
     private ScrollView connectionForm;
     private EditText address;
@@ -42,19 +46,23 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
     private RemoteSession session;
     private RemoteSession.Stats stats = RemoteSession.Stats.EMPTY;
     private boolean projecting;
+    private boolean immersive;
     private int generation;
+
+    private record VideoUpdate(RemoteSession.Frame frame, RemoteSession.Stats stats) {}
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("projection", MODE_PRIVATE);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
 
-        LinearLayout root = column(0);
+        root = column(0);
         root.setBackgroundColor(0xff101113);
-        root.setOnApplyWindowInsetsListener(MainActivity::applyInsets);
+        root.setOnApplyWindowInsetsListener(this::applyInsets);
         setContentView(root);
 
-        LinearLayout header = new LinearLayout(this);
+        header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), 0, dp(4), 0);
         TextView title = text(R.string.app_name);
@@ -122,12 +130,29 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
             return;
         }
         int id = ++generation;
-        session = new RemoteSession(target, prefs.getInt("fps", RemoteSession.HOST_FPS),
+        session = new RemoteSession(target, configuredFps(),
             new RemoteSession.Listener() {
+                private final AtomicReference<VideoUpdate> pending = new AtomicReference<>();
+
                 @Override
-                public void onFrame(Bitmap frame, RemoteSession.Stats metrics) {
+                public void onDesktop(int width, int height) {
                     runOnUiThread(() -> {
-                        if (id == generation) display(frame, metrics);
+                        if (id != generation) return;
+                        connectionForm.setVisibility(View.GONE);
+                        header.setVisibility(View.GONE);
+                        projection.setVisibility(View.VISIBLE);
+                        projection.setDesktop(width, height);
+                        setProjectionFullscreen(true);
+                    });
+                }
+
+                @Override
+                public void onFrame(RemoteSession.Frame frame, RemoteSession.Stats metrics) {
+                    VideoUpdate previous = pending.getAndUpdate(update -> new VideoUpdate(
+                        frame != null || update == null ? frame : update.frame(), metrics));
+                    if (previous == null) runOnUiThread(() -> {
+                        VideoUpdate update = pending.getAndSet(null);
+                        if (id == generation) display(update.frame(), update.stats());
                     });
                 }
 
@@ -145,18 +170,19 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
         session.start();
     }
 
-    private void display(Bitmap frame, RemoteSession.Stats metrics) {
-        if (!projecting) {
+    private void display(RemoteSession.Frame frame, RemoteSession.Stats metrics) {
+        boolean started = !projecting && frame != null;
+        if (started) {
             projecting = true;
             status.setText(R.string.projecting);
             connect.setText(R.string.disconnect);
-            connectionForm.setVisibility(View.GONE);
-            projection.setVisibility(View.VISIBLE);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
-        stats = metrics;
-        projection.setFrame(frame);
-        updateMetrics();
+        if (frame != null) projection.setFrame(frame);
+        if (started || stats != metrics) {
+            stats = metrics;
+            updateMetrics();
+        }
     }
 
     private void disconnect(int message) {
@@ -166,9 +192,11 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
         projecting = false;
         stats = RemoteSession.Stats.EMPTY;
         projection.cancelGesture();
-        projection.setFrame(null);
+        projection.setDesktop(0, 0);
         projection.setVisibility(View.GONE);
+        header.setVisibility(View.VISIBLE);
         connectionForm.setVisibility(View.VISIBLE);
+        setProjectionFullscreen(false);
         overlay.setVisibility(View.GONE);
         status.setText(message);
         connect.setText(R.string.connect);
@@ -188,6 +216,16 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
     }
 
     @Override
+    public void onViewport(RemoteSession.Viewport viewport) {
+        if (session != null) session.setViewport(viewport);
+    }
+
+    private int configuredFps() {
+        int saved = prefs.getInt("fps", RemoteSession.HOST_FPS);
+        return saved == 30 || saved == 45 ? saved : RemoteSession.HOST_FPS;
+    }
+
+    @Override
     public void onOpenSettings() {
         if (settings != null) return;
         projection.cancelGesture();
@@ -198,7 +236,7 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
         Spinner scale = picker(form, R.string.display_scale, SCALE_OPTIONS, R.string.scale_value,
             prefs.getInt("scale", DEFAULT_SCALE));
         Spinner fps = picker(form, R.string.fps_limit, FPS_OPTIONS, R.string.fps_value,
-            prefs.getInt("fps", RemoteSession.HOST_FPS));
+            configuredFps());
         CheckBox showFps = toggle(form, R.string.show_fps, prefs.getBoolean("showFps", false));
         CheckBox diagnostics = toggle(form, R.string.show_diagnostics, prefs.getBoolean("diagnostics", false));
         form.addView(button(R.string.about, this::showAbout));
@@ -211,12 +249,13 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
-        settings = new AlertDialog.Builder(this)
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
             .setTitle(R.string.settings)
             .setView(scroll)
-            .setPositiveButton(R.string.done, null)
-            .create();
-        settings.setOnDismissListener(dialog -> {
+            .setPositiveButton(R.string.done, null);
+        if (immersive) dialog.setNeutralButton(R.string.disconnect, (window, which) -> disconnect(R.string.disconnected));
+        settings = dialog.create();
+        settings.setOnDismissListener(window -> {
             int selectedScale = SCALE_OPTIONS[scale.getSelectedItemPosition()];
             int selectedFps = FPS_OPTIONS[fps.getSelectedItemPosition()];
             prefs.edit().putInt("scale", selectedScale).putInt("fps", selectedFps)
@@ -236,7 +275,7 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
         if (settingsDetails != null) {
             settingsDetails.setText(projecting
                 ? getString(R.string.connection_details, area,
-                    prefs.getInt("fps", RemoteSession.HOST_FPS), stats.mib())
+                    configuredFps(), stats.mib())
                 : getString(R.string.connection_idle));
         }
         boolean showFps = prefs.getBoolean("showFps", false);
@@ -266,7 +305,11 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
     }
 
     @SuppressWarnings("deprecation")
-    private static WindowInsets applyInsets(View view, WindowInsets insets) {
+    private WindowInsets applyInsets(View view, WindowInsets insets) {
+        if (immersive) {
+            view.setPadding(0, 0, 0, 0);
+            return insets;
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             Insets padding = insets.getInsets(WindowInsets.Type.systemBars()
                 | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -276,6 +319,43 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
                 insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
         }
         return insets;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && immersive) setProjectionFullscreen(true);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void setProjectionFullscreen(boolean enabled) {
+        immersive = enabled;
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams attributes = getWindow().getAttributes();
+            attributes.layoutInDisplayCutoutMode = enabled && Build.VERSION.SDK_INT >= 30
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : enabled ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            getWindow().setAttributes(attributes);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                if (enabled) {
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    controller.hide(WindowInsets.Type.systemBars());
+                } else {
+                    controller.show(WindowInsets.Type.systemBars());
+                }
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(enabled
+                ? View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0);
+        }
+        if (enabled) root.setPadding(0, 0, 0, 0);
+        root.requestApplyInsets();
     }
 
     private LinearLayout column(int padding) {

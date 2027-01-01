@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.MotionEvent;
@@ -16,15 +17,20 @@ final class ProjectionView extends View {
     interface Listener {
         void onInput(String kind, float x, float y);
         void onOpenSettings();
+        void onViewport(RemoteSession.Viewport viewport);
     }
 
     private enum Mode { IDLE, PENDING, DRAW, PAN }
 
     private final Listener listener;
-    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint paint = new Paint();
     private final RectF desktop = new RectF();
+    private final RectF tile = new RectF();
     private final int slop, doubleSlop;
-    private Bitmap frame;
+    private RemoteSession.Frame frame;
+    private RemoteSession.Viewport viewport;
+    private int sourceWidth, sourceHeight;
+    private float originX, originY;
     private int scale = 2;
     private Mode mode = Mode.IDLE;
     private int first, second;
@@ -34,18 +40,26 @@ final class ProjectionView extends View {
     ProjectionView(Context context, Listener listener) {
         super(context);
         this.listener = listener;
+        paint.setFilterBitmap(false);
+        setBackgroundColor(Color.BLACK);
         setClickable(true);
-        setContentDescription(context.getString(R.string.canvas));
         ViewConfiguration config = ViewConfiguration.get(context);
         slop = config.getScaledTouchSlop();
         doubleSlop = config.getScaledDoubleTapSlop();
     }
 
-    void setFrame(Bitmap bitmap) {
-        boolean changed = frame == null || bitmap == null
-                || frame.getWidth() != bitmap.getWidth() || frame.getHeight() != bitmap.getHeight();
-        frame = bitmap;
-        if (changed) layoutDesktop(false);
+    void setDesktop(int width, int height) {
+        sourceWidth = width;
+        sourceHeight = height;
+        frame = null;
+        setContentDescription(null);
+        viewport = null;
+        layoutDesktop(false);
+    }
+
+    void setFrame(RemoteSession.Frame received) {
+        if (frame == null) setContentDescription(getContext().getString(R.string.canvas));
+        frame = received;
         invalidate();
     }
 
@@ -63,16 +77,15 @@ final class ProjectionView extends View {
 
     private void layoutDesktop(boolean keepCenter) {
         cancelGesture();
-        if (frame == null || getWidth() == 0 || getHeight() == 0) {
+        if (sourceWidth == 0 || sourceHeight == 0 || getWidth() == 0 || getHeight() == 0) {
             desktop.setEmpty();
+            invalidate();
             return;
         }
         float cx = getWidth() / 2f, cy = getHeight() / 2f;
         float u = keepCenter && !desktop.isEmpty() ? (cx - desktop.left) / desktop.width() : .5f;
         float v = keepCenter && !desktop.isEmpty() ? (cy - desktop.top) / desktop.height() : .5f;
-        float factor = scale * Math.min((float) getWidth() / frame.getWidth(),
-                (float) getHeight() / frame.getHeight());
-        desktop.set(0, 0, frame.getWidth() * factor, frame.getHeight() * factor);
+        desktop.set(0, 0, sourceWidth * scale, sourceHeight * scale);
         position(cx - u * desktop.width(), cy - v * desktop.height());
     }
 
@@ -81,28 +94,44 @@ final class ProjectionView extends View {
     }
 
     private void position(float left, float top) {
-        desktop.offsetTo(bound(left, getWidth() - desktop.width()),
-                bound(top, getHeight() - desktop.height()));
+        originX = bound(left, getWidth() - desktop.width());
+        originY = bound(top, getHeight() - desktop.height());
+        int w = Math.min(sourceWidth, (getWidth() + scale - 1) / scale);
+        int h = Math.min(sourceHeight, (getHeight() + scale - 1) / scale);
+        int x = Math.min(sourceWidth - w, Math.round(-originX / scale));
+        int y = Math.min(sourceHeight - h, Math.round(-originY / scale));
+        x = Math.max(0, x);
+        y = Math.max(0, y);
+        desktop.offsetTo(desktop.width() > getWidth() ? -x * scale : Math.round(originX),
+                desktop.height() > getHeight() ? -y * scale : Math.round(originY));
+        RemoteSession.Viewport next = new RemoteSession.Viewport(x, y, w, h);
+        if (!next.equals(viewport)) {
+            viewport = next;
+            listener.onViewport(next);
+        }
     }
 
     String visibleArea() {
-        if (desktop.isEmpty()) return "\u2014";
-        int w = Math.min(frame.getWidth(), Math.round(frame.getWidth() * (getWidth() / desktop.width())));
-        int h = Math.min(frame.getHeight(), Math.round(frame.getHeight() * (getHeight() / desktop.height())));
-        return w + " \u00d7 " + h + " px";
+        if (viewport == null) return "\u2014";
+        return viewport.width() + " \u00d7 " + viewport.height() + " px";
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (frame != null && !desktop.isEmpty()) canvas.drawBitmap(frame, null, desktop, paint);
+        if (frame == null || desktop.isEmpty()) return;
+        Bitmap bitmap = frame.bitmap();
+        float left = desktop.left + frame.x() * scale;
+        float top = desktop.top + frame.y() * scale;
+        tile.set(left, top, left + bitmap.getWidth() * scale, top + bitmap.getHeight() * scale);
+        canvas.drawBitmap(bitmap, null, tile, paint);
     }
 
-    private static float axis(float point, float origin, float size) {
-        return Math.max(0, Math.min(1, (point - origin) / size));
+    private float axis(float point, float origin, int count) {
+        int pixel = (int) Math.floor((point - origin) / scale);
+        return Math.max(0, Math.min(count - 1, pixel)) / (float) Math.max(1, count - 1);
     }
 
     private void input(String kind, float x, float y) {
-        listener.onInput(kind, axis(x, desktop.left, desktop.width()),
-                axis(y, desktop.top, desktop.height()));
+        listener.onInput(kind, axis(x, desktop.left, sourceWidth), axis(y, desktop.top, sourceHeight));
     }
 
     void cancelGesture() {
@@ -163,14 +192,14 @@ final class ProjectionView extends View {
                 return true;
             }
             float cx = (x + event.getX(b)) / 2, cy = (y + event.getY(b)) / 2;
-            position(desktop.left + cx - centerX, desktop.top + cy - centerY);
+            position(originX + cx - centerX, originY + cy - centerY);
             centerX = cx;
             centerY = cy;
             invalidate();
         } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
             if (mode == Mode.PENDING && Math.hypot(x - startX, y - startY) > slop) {
                 lastTap = -1;
-                if (!desktop.contains(startX, startY)) {
+                if (frame == null || !tile.contains(startX, startY)) {
                     cancelGesture();
                     return true;
                 }

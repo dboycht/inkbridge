@@ -13,6 +13,7 @@
     <string name="network_slow">The network was too slow to send input.</string>
     <string name="input_closed">The Windows input connection closed.</string>
     <string name="video_closed">The Windows display connection closed.</string>
+    <string name="update_host">Update InkBridge-CLI.exe on Windows to use pixel-perfect Android projection.</string>
     <string name="settings">Projection Settings</string>
     <string name="done">Done</string>
     <string name="canvas">Windows desktop. Activate to open projection settings.</string>
@@ -23,7 +24,7 @@
     <string name="show_fps">Show frame rate</string>
     <string name="show_diagnostics">Show diagnostics</string>
     <string name="connection_idle">Wi-Fi · JPEG\nWaiting for the Windows display</string>
-    <string name="connection_details">Wi-Fi · JPEG\nVisible area: %1$s\nLimit: %2$d fps · Receive rate: %3$.2f MiB/s</string>
+    <string name="connection_details">Wi-Fi · Lossless PNG\nVisible area: %1$s\nLimit: %2$d fps · Receive rate: %3$.2f MiB/s</string>
     <string name="decoded">Decoded: %.1f fps</string>
     <string name="diagnostics">Receive: %1$.2f MiB/s · Decode: %2$.2f ms\nVisible area: %3$s</string>
     <string name="restore_defaults">Restore defaults</string>

@@ -3,12 +3,15 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 import xml.etree.ElementTree as ET
+import zlib
 
 if not __debug__:
     sys.exit("Run without -O so test assertions are enabled.")
@@ -17,16 +20,27 @@ if len(sys.argv) != 3 or not re.fullmatch(r"emulator-\d+", sys.argv[1]):
 root = Path(__file__).resolve().parent
 sdk = Path(os.environ["ANDROID_HOME"])
 adb = [str(sdk / "platform-tools/adb"), "-s", sys.argv[1]]
-frame = subprocess.check_output([
-    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360",
-    "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "-"
-])
+desktop_width, desktop_height = 2560, 1600
+views = []
 events = []
 disconnected = threading.Event()
 pressed = threading.Event()
 outage = threading.Event()
 link = "1" * 32
 session = "2" * 32
+canvas_label = "Windows desktop. Activate to open projection settings."
+
+
+def region_packet(x, y, w, h):
+    def chunk(kind, content):
+        return struct.pack(">I", len(content)) + kind + content + struct.pack(">I", zlib.crc32(kind + content))
+
+    # Native one-pixel stripes expose any bitmap filtering or fractional zoom.
+    colors = (b"\x00\x00\x00", b"\xff\xff\xff")
+    row = b"\x00" + b"".join(colors[(x + n) % 2] for n in range(w))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(row * h)) + chunk(b"IEND", b""))
+    return b"ROI1" + struct.pack(">IIII", desktop_width, desktop_height, x, y) + png
 
 
 class Host(http.server.BaseHTTPRequestHandler):
@@ -44,7 +58,9 @@ class Host(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         key = self.headers.get("X-InkBridge-Key")
         if self.path == "/connect" and key == link:
-            self.response(200, session.encode())
+            assert self.headers.get("X-InkBridge-Video") == "roi1"
+            views.clear()
+            self.response(200, session.encode(), **{"X-InkBridge-Desktop": f"{desktop_width},{desktop_height}"})
         elif self.path == "/input" and key == session:
             body = self.rfile.read(int(self.headers["Content-Length"]))
             for ev in json.loads(body):
@@ -65,11 +81,18 @@ class Host(http.server.BaseHTTPRequestHandler):
         if outage.is_set():
             self.response(503)
             return
-        if self.headers.get("X-InkBridge-Key") != session or not self.path.startswith("/frame?after="):
+        url = urlsplit(self.path)
+        if self.headers.get("X-InkBridge-Key") != session or url.path != "/region":
             self.response(401)
             return
-        seq = int(self.path.rsplit("=", 1)[1])
-        self.response(200, frame, **{"X-InkBridge-Frame": seq + 1, "Content-Type": "image/jpeg"})
+        query = parse_qs(url.query)
+        x, y, w, h, seq = (int(query[key][0]) for key in ("x", "y", "w", "h", "after"))
+        if views and views[-1] == (x, y, w, h) and seq:
+            self.response(204)
+            return
+        views.append((x, y, w, h))
+        self.response(200, region_packet(x, y, w, h),
+                      **{"X-InkBridge-Frame": seq + 1, "Content-Type": "application/octet-stream"})
 
 
 def command(*args):
@@ -115,9 +138,10 @@ def bounds(node):
 
 
 def find(label):
-    for _ in range(3):
+    for _ in range(5):
         for node in ui().iter("node"):
-            if label == node.get("class") or label.casefold() == node.get("text", "").casefold():
+            if (label == node.get("class") or label.casefold() == node.get("text", "").casefold()
+                    or label == node.get("content-desc")):
                 return node
     raise AssertionError("UI target not present: " + label)
 
@@ -129,7 +153,16 @@ def tap(label):
 
 def connect():
     tap("Connect")
-    find("Projecting")
+    for _ in range(5):
+        nodes = list(ui().iter("node"))
+        if any(node.get("content-desc") == canvas_label for node in nodes):
+            return
+        for node in nodes:
+            if node.get("package") == "com.android.systemui" and node.get("text") == "Got it":
+                left, top, right, bottom = bounds(node)
+                command("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+                break
+    raise AssertionError("The projected desktop did not appear")
 
 
 def pan(draw):
@@ -143,7 +176,9 @@ def pan(draw):
 def swipe(end_x, end_y):
     events.clear()
     command("shell", "input", "swipe", str(x), str(y), str(end_x), str(end_y), "450")
-    time.sleep(.4)
+    until = time.monotonic() + 2
+    while (not events or events[-1]["kind"] != "up") and time.monotonic() < until:
+        time.sleep(.05)
     kinds = [event["kind"] for event in events]
     assert kinds and kinds[0] == "down" and "move" in kinds and kinds[-1] == "up", kinds
     assert all(0 <= event[k] <= 1 for event in events for k in ("x", "y"))
@@ -159,13 +194,27 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host) as server:
     command("shell", "wm", "dismiss-keyguard")
     assert "Status: ok" in command("shell", "am", "start", "-W", "-n", "com.inkbridge.android/.MainActivity")
     tap("android.widget.EditText")
+    assert find("android.widget.EditText").get("focused") == "true"
     command("shell", f"input text 'http://10.0.2.2:{server.server_port}/#{link}'")
     connect()
 
     canvas = next(n for n in ui().iter("node") if n.get("content-desc", "").startswith("Windows desktop."))
     left, top, right, bottom = bounds(canvas)
-    width = right - left
+    width, height = right - left, bottom - top
+    screen = command("shell", "wm", "size").splitlines()[-1].rsplit(" ", 1)[-1]
+    assert (left, top) == (0, 0) and f"{width}x{height}" == screen, (left, top, right, bottom, screen)
+    assert not any(node.get("text") in ("InkBridge", "DISCONNECT") for node in ui().iter("node"))
     x, y = (left + right) // 2, (top + bottom) // 2
+    vx, vy, vw, vh = views[-1]
+    assert (vw, vh) == ((width + 1) // 2, (height + 1) // 2)
+    screenshot = subprocess.check_output(adb + ["exec-out", "screencap", "-p"])
+    pixels = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "format=rgb24,crop=4:1:20:20",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"
+    ], input=screenshot)
+    black, white = b"\x00\x00\x00", b"\xff\xff\xff"
+    assert pixels in (black * 2 + white * 2, white * 2 + black * 2), list(pixels)
+    print("Lossless region, immersive canvas and unfiltered 2x physical pixels passed.")
     command("shell", "input", "tap", str(x), str(y))
     time.sleep(.4)
     assert not events
@@ -173,23 +222,27 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host) as server:
     find("Projection Settings")
     assert not events
     command("shell", "input", "keyevent", "4")
-    find("Projecting")  # Wait for the dialog to release window focus before swiping.
+    find(canvas_label)
     swipe(x + width // 5, y)
-    assert abs(events[0]["x"] - .5) < .001 and abs(events[0]["y"] - .5) < .001
-    assert abs(events[-1]["x"] - .6) < .001
-    print("Install, HTTP projection, tap, double tap and single-finger drag passed.")
+    assert abs(events[0]["x"] - (vx + x // 2) / (desktop_width - 1)) < .001
+    assert abs(events[0]["y"] - (vy + y // 2) / (desktop_height - 1)) < .001
+    assert abs(events[-1]["x"] - (vx + (x + width // 5) // 2) / (desktop_width - 1)) < .001
+    print("Tap, double tap, single-finger drag and native desktop coordinates passed.")
 
     pan("no")
     assert not events
     swipe(x, bottom - 80)
-    # At 2x scale, dragging a quarter of the half-width shifts the source by 1/16.
-    assert abs(events[0]["x"] - .4375) < .001
-    assert events[-1]["y"] == 1
+    px, py, _, _ = views[-1]
+    assert px < vx and abs(px - (vx - x / 8)) < 2
+    assert abs(events[0]["x"] - (px + x // 2) / (desktop_width - 1)) < .001
+    assert abs(events[-1]["y"] - (py + (bottom - 80) // 2) / (desktop_height - 1)) < .001
     pan("yes")
     kinds = [ev["kind"] for ev in events]
     assert kinds == ["down", "move", "cancel"], kinds
     print("Two-finger pan, bounds, cancellation and remaining-finger suppression passed.")
 
+    command("shell", f"input tap {x} {y}; input tap {x} {y}")
+    find("Projection Settings")
     tap("Disconnect")
     assert disconnected.wait(4)
     disconnected.clear()

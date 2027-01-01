@@ -12,6 +12,7 @@
     <string name="network_slow">網路速度過慢，無法傳送輸入。</string>
     <string name="input_closed">Windows 輸入連線已中斷。</string>
     <string name="video_closed">Windows 畫面連線已中斷。</string>
+    <string name="update_host">請更新 Windows 上的 InkBridge-CLI.exe，以使用 Android 像素精準投影。</string>
     <string name="settings">投影設定</string>
     <string name="done">完成</string>
     <string name="canvas">Windows 桌面。啟用可開啟投影設定。</string>
@@ -20,7 +21,7 @@
     <string name="show_fps">顯示影格率</string>
     <string name="show_diagnostics">顯示偵錯資訊</string>
     <string name="connection_idle">Wi-Fi · JPEG\n正在等待 Windows 畫面</string>
-    <string name="connection_details">Wi-Fi · JPEG\n可見區域：%1$s\n上限：%2$d fps · 接收速率：%3$.2f MiB/s</string>
+    <string name="connection_details">Wi-Fi · 無損 PNG\n可見區域：%1$s\n上限：%2$d fps · 接收速率：%3$.2f MiB/s</string>
     <string name="decoded">解碼：%.1f fps</string>
     <string name="diagnostics">接收：%1$.2f MiB/s · 解碼：%2$.2f ms\n可見區域：%3$s</string>
     <string name="restore_defaults">回復預設值</string>

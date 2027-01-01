@@ -11,24 +11,40 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 final class RemoteSession {
-    static final int HOST_FPS = 20;
+    static final int HOST_FPS = 60;
+    private static final int FRAME_HEADER = 20;
+    private static final int MAX_FRAME = 52 * 1024 * 1024;
     // The host replaces its current session on every connect. Finish older handshakes first.
     private static final ExecutorService CONNECTS = Executors.newSingleThreadExecutor();
 
     interface Listener {
-        void onFrame(Bitmap frame, Stats stats);
+        void onDesktop(int width, int height);
+        void onFrame(Frame frame, Stats stats);
         void onFailure(int message);
     }
 
     record Stats(double fps, double mib, double decodeMs) {
         static final Stats EMPTY = new Stats(0, 0, 0);
     }
+
+    record Viewport(int x, int y, int width, int height) {
+        String query() {
+            return "x=" + x + "&y=" + y + "&w=" + width + "&h=" + height;
+        }
+    }
+
+    record Frame(Bitmap bitmap, int x, int y) {}
+
+    private record Desktop(String key, int width, int height) {}
+
+    private static final class IncompatibleHost extends IOException {}
 
     record Address(URI origin, String key) {
         static Address parse(String input) {
@@ -68,6 +84,7 @@ final class RemoteSession {
     private volatile int fps;
     private volatile boolean closed;
     private String sessionKey;
+    private Viewport viewport;
 
     RemoteSession(Address address, int fps, Listener listener) {
         this.address = address;
@@ -81,6 +98,13 @@ final class RemoteSession {
 
     void setFps(int fps) {
         this.fps = fps;
+    }
+
+    void setViewport(Viewport value) {
+        synchronized (events) {
+            viewport = value;
+            events.notifyAll();
+        }
     }
 
     void input(String kind, float x, float y) {
@@ -118,7 +142,8 @@ final class RemoteSession {
     private void open() {
         if (closed) return;
         try {
-            String key = connect();
+            Desktop desktop = connect();
+            String key = desktop.key();
             boolean connected;
             synchronized (events) {
                 connected = !closed;
@@ -128,8 +153,11 @@ final class RemoteSession {
                 disconnect(key);
                 return;
             }
-            new Thread(() -> runVideo(key), "InkBridge video").start();
+            listener.onDesktop(desktop.width(), desktop.height());
             new Thread(() -> runInput(key), "InkBridge input").start();
+            new Thread(() -> runVideo(desktop), "InkBridge video").start();
+        } catch (IncompatibleHost e) {
+            stop(R.string.update_host);
         } catch (IOException e) {
             stop(R.string.connection_failed);
         }
@@ -173,67 +201,105 @@ final class RemoteSession {
         }
     }
 
-    private String connect() throws IOException {
+    private Desktop connect() throws IOException {
         HttpURLConnection request = request("/connect", "POST", address.key, 2500);
+        request.setRequestProperty("X-InkBridge-Video", "roi1");
         try {
-            if (request.getResponseCode() != 200) throw new IOException();
+            int status = request.getResponseCode();
+            if (status == 501) throw new IncompatibleHost();
+            if (status != 200) throw new IOException();
             String key = new String(read(request, 64), StandardCharsets.US_ASCII);
             if (!key.matches("[0-9a-f]{32}")) throw new IOException();
-            return key;
+            String size = request.getHeaderField("X-InkBridge-Desktop");
+            if (size == null || !size.matches("[1-9][0-9]{0,4},[1-9][0-9]{0,4}")) {
+                disconnect(key);
+                throw new IncompatibleHost();
+            }
+            String[] dimensions = size.split(",");
+            return new Desktop(key, Integer.parseInt(dimensions[0]), Integer.parseInt(dimensions[1]));
         } finally {
             request.disconnect();
         }
     }
 
-    private void runVideo(String key) {
+    private void runVideo(Desktop desktop) {
         String sequence = "0";
-        long lastFrame = SystemClock.elapsedRealtime();
-        long sampleStart = lastFrame;
+        long sampleStart = SystemClock.elapsedRealtime();
         int count = 0;
         long bytes = 0;
         double decodeMs = 0;
         Stats stats = Stats.EMPTY;
         try {
             while (!closed) {
+                Viewport view;
+                synchronized (events) {
+                    while (viewport == null && !closed) events.wait();
+                    if (closed) return;
+                    view = viewport;
+                }
                 long started = SystemClock.elapsedRealtime();
-                HttpURLConnection request = request("/frame?after=" + sequence, "GET", key, 2500);
-                byte[] jpeg;
+                HttpURLConnection request = request("/region?" + view.query() + "&after=" + sequence,
+                    "GET", desktop.key(), 2500);
+                byte[] packet = null;
+                boolean complete = false;
                 try {
                     int status = request.getResponseCode();
-                    if (status == 204) {
-                        if (SystemClock.elapsedRealtime() - lastFrame > 4000) throw new IOException();
-                        continue;
+                    if (status == 200) {
+                        sequence = request.getHeaderField("X-InkBridge-Frame");
+                        if (sequence == null || !sequence.matches("[0-9]{1,20}")) throw new IOException();
+                        packet = read(request, MAX_FRAME);
+                    } else if (status == 204) {
+                        request.getInputStream().close();
+                    } else {
+                        throw new IOException();
                     }
-                    if (status != 200) throw new IOException();
-                    sequence = request.getHeaderField("X-InkBridge-Frame");
-                    if (sequence == null || !sequence.matches("[0-9]{1,20}")) throw new IOException();
-                    jpeg = read(request, 4 * 1024 * 1024);
+                    complete = true;
                 } finally {
-                    request.disconnect();
+                    if (!complete) request.disconnect();
                 }
                 if (closed) return;
-                long decodeStart = SystemClock.elapsedRealtimeNanos();
-                Bitmap frame = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-                if (frame == null) throw new IOException();
-                decodeMs += (SystemClock.elapsedRealtimeNanos() - decodeStart) / 1e6;
-                lastFrame = SystemClock.elapsedRealtime();
-                count++;
-                bytes += jpeg.length;
-                double seconds = (lastFrame - sampleStart) / 1000.0;
-                if (seconds >= 1) {
-                    stats = new Stats(count / seconds, bytes / (1048576.0 * seconds), decodeMs / count);
-                    sampleStart = lastFrame;
+                Frame frame = null;
+                if (packet != null) {
+                    long decodeStart = SystemClock.elapsedRealtimeNanos();
+                    frame = decodeFrame(packet, desktop, view);
+                    decodeMs += (SystemClock.elapsedRealtimeNanos() - decodeStart) / 1e6;
+                    count++;
+                    bytes += packet.length;
+                }
+                long now = SystemClock.elapsedRealtime();
+                double seconds = (now - sampleStart) / 1000.0;
+                boolean sampled = seconds >= 1;
+                if (sampled) {
+                    stats = new Stats(count / seconds, bytes / (1048576.0 * seconds), decodeMs / Math.max(1, count));
+                    sampleStart = now;
                     count = 0;
                     bytes = 0;
                     decodeMs = 0;
                 }
-                if (!closed) listener.onFrame(frame, stats);
+                if (!closed && (frame != null || sampled)) listener.onFrame(frame, stats);
                 long delay = (1000 + fps - 1) / fps - (SystemClock.elapsedRealtime() - started);
                 if (delay > 0) Thread.sleep(delay);
             }
         } catch (IOException | InterruptedException e) {
             stop(R.string.video_closed);
         }
+    }
+
+    private static Frame decodeFrame(byte[] packet, Desktop desktop, Viewport view) throws IOException {
+        if (packet.length < FRAME_HEADER + 24) throw new IOException();
+        ByteBuffer header = ByteBuffer.wrap(packet);
+        if (header.getInt() != 0x524f4931 || header.getInt() != desktop.width()
+                || header.getInt() != desktop.height()) throw new IOException();
+        int x = header.getInt(), y = header.getInt();
+        int w = Math.min(view.width(), desktop.width()), h = Math.min(view.height(), desktop.height());
+        if (x != Math.min(view.x(), desktop.width() - w) || y != Math.min(view.y(), desktop.height() - h)
+                || header.getLong() != 0x89504e470d0a1a0aL
+                || header.getInt(FRAME_HEADER + 16) != w || header.getInt(FRAME_HEADER + 20) != h) {
+            throw new IOException();
+        }
+        Bitmap bitmap = BitmapFactory.decodeByteArray(packet, FRAME_HEADER, packet.length - FRAME_HEADER);
+        if (bitmap == null) throw new IOException();
+        return new Frame(bitmap, x, y);
     }
 
     private HttpURLConnection request(String path, String method, String key, int timeout) throws IOException {
@@ -247,6 +313,19 @@ final class RemoteSession {
     }
 
     private static byte[] read(HttpURLConnection request, int limit) throws IOException {
+        int size = request.getContentLength();
+        if (size > limit) throw new IOException();
+        if (size >= 0) {
+            byte[] data = new byte[size];
+            try (InputStream input = request.getInputStream()) {
+                for (int offset = 0; offset < size;) {
+                    int count = input.read(data, offset, size - offset);
+                    if (count < 0) throw new IOException();
+                    offset += count;
+                }
+            }
+            return data;
+        }
         try (InputStream input = request.getInputStream();
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
