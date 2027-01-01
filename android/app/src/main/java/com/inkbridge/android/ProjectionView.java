@@ -208,6 +208,9 @@ final class ProjectionView extends View {
             }
             if (mode == Mode.DRAW) {
                 boolean up = action == MotionEvent.ACTION_UP;
+                for (int i = 0; i < event.getHistorySize(); i++) {
+                    input("move", event.getHistoricalX(a, i), event.getHistoricalY(a, i));
+                }
                 if (up) mode = Mode.IDLE;
                 input(up ? "up" : "move", x, y);
             } else if (mode == Mode.PENDING && action == MotionEvent.ACTION_UP) {

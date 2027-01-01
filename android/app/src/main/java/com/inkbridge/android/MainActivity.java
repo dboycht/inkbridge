@@ -48,6 +48,7 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
     private boolean projecting;
     private boolean immersive;
     private int generation;
+    private int effectiveLimit;
 
     private record VideoUpdate(RemoteSession.Frame frame, RemoteSession.Stats stats) {}
 
@@ -148,8 +149,7 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
 
                 @Override
                 public void onFrame(RemoteSession.Frame frame, RemoteSession.Stats metrics) {
-                    VideoUpdate previous = pending.getAndUpdate(update -> new VideoUpdate(
-                        frame != null || update == null ? frame : update.frame(), metrics));
+                    VideoUpdate previous = pending.getAndSet(new VideoUpdate(frame, metrics));
                     if (previous == null) runOnUiThread(() -> {
                         VideoUpdate update = pending.getAndSet(null);
                         if (id == generation) display(update.frame(), update.stats());
@@ -171,16 +171,17 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
     }
 
     private void display(RemoteSession.Frame frame, RemoteSession.Stats metrics) {
-        boolean started = !projecting && frame != null;
+        boolean started = !projecting;
         if (started) {
             projecting = true;
             status.setText(R.string.projecting);
             connect.setText(R.string.disconnect);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
-        if (frame != null) projection.setFrame(frame);
-        if (started || stats != metrics) {
+        projection.setFrame(frame);
+        if (started || stats != metrics || effectiveLimit != frame.limit()) {
             stats = metrics;
+            effectiveLimit = frame.limit();
             updateMetrics();
         }
     }
@@ -191,6 +192,7 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
         session = null;
         projecting = false;
         stats = RemoteSession.Stats.EMPTY;
+        effectiveLimit = 0;
         projection.cancelGesture();
         projection.setDesktop(0, 0);
         projection.setVisibility(View.GONE);
@@ -275,7 +277,7 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
         if (settingsDetails != null) {
             settingsDetails.setText(projecting
                 ? getString(R.string.connection_details, area,
-                    configuredFps(), stats.mib())
+                    effectiveLimit, stats.mib())
                 : getString(R.string.connection_idle));
         }
         boolean showFps = prefs.getBoolean("showFps", false);
@@ -285,7 +287,8 @@ public final class MainActivity extends Activity implements ProjectionView.Liste
             return;
         }
         String decoded = showFps ? getString(R.string.decoded, stats.fps()) : "";
-        String debug = diagnostics ? getString(R.string.diagnostics, stats.mib(), stats.decodeMs(), area) : "";
+        String debug = diagnostics ? getString(R.string.diagnostics, stats.receivedFps(), stats.mib(),
+            stats.decodeMs(), stats.skipped(), area) : "";
         overlay.setText(showFps && diagnostics ? decoded + "\n" + debug : decoded + debug);
         overlay.setVisibility(View.VISIBLE);
     }

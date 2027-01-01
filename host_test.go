@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -84,57 +83,6 @@ func TestViewerEndpoints(t *testing.T) {
 	}
 	if w := requestHost(api, "POST", "/input", key, `[{"kind":"down","x":0,"y":0},{"kind":"wheel","step":999}]`); w.Code != 400 || len(driver.calls) != len(want) {
 		t.Fatalf("invalid batch was not rejected atomically: %d, %v", w.Code, driver.calls)
-	}
-}
-
-func TestAndroidRegionalViewport(t *testing.T) {
-	h, err := newHost(&recordingMouse{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.width, h.height = 2560, 1600
-	h.regions = make(chan regionRequest, 1)
-	api := h.handler()
-	connect := httptest.NewRequest("POST", "http://127.0.0.1:8765/connect", nil)
-	connect.RemoteAddr = "127.0.0.1:58000"
-	connect.Header.Set("X-InkBridge-Key", h.linkKey)
-	connect.Header.Set("X-InkBridge-Video", "roi1")
-	w := httptest.NewRecorder()
-	api.ServeHTTP(w, connect)
-	if w.Code != 200 || w.Header().Get("X-InkBridge-Desktop") != "2560,1600" || h.input.hasJPEGClient() {
-		t.Fatalf("negotiation: %d %v", w.Code, w.Header())
-	}
-	key := w.Body.String()
-	path := "/region?x=1200&y=550&w=2&h=2&after=4"
-	if w = requestHost(api, "GET", path, "", ""); w.Code != 401 {
-		t.Fatalf("unauthenticated region: %d", w.Code)
-	}
-	if w = requestHost(api, "GET", "/region?x=0&y=0&w=16384&h=16384&after=0", key, ""); w.Code != 400 {
-		t.Fatalf("oversized region: %d", w.Code)
-	}
-	requests := make(chan regionRequest, 1)
-	go func() {
-		request := <-h.regions
-		requests <- request
-		encoder := newBandEncoder(2, 2)
-		encoder.update(make([]byte, 16), 8)
-		packet := encoder.videoPacket(h.width, h.height, request.viewRequest.region(h.width, h.height), true)[4:]
-		request.result <- regionReply{packet: packet, id: 5, status: 200}
-	}()
-	w = requestHost(api, "GET", path, key, "")
-	if w.Code != 200 || w.Header().Get("X-InkBridge-Frame") != "5" || w.Body.Len() < 20 {
-		t.Fatalf("region response: %d %v", w.Code, w.Header())
-	}
-	request := <-requests
-	if request.viewRequest != (viewRequest{X: 1200, Y: 550, W: 2, H: 2}) || request.after != 4 {
-		t.Fatalf("region request: %v after %d", request.viewRequest, request.after)
-	}
-	if string(w.Body.Bytes()[:4]) != "ROI1" {
-		t.Fatal("region packet is missing the ROI1 header")
-	}
-	decoded, err := png.Decode(bytes.NewReader(w.Body.Bytes()[20:]))
-	if err != nil || decoded.Bounds().Size() != image.Pt(2, 2) {
-		t.Fatalf("region did not contain a 2x2 PNG: %v", err)
 	}
 }
 

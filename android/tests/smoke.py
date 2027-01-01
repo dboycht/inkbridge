@@ -1,15 +1,16 @@
-import http.server
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
+import socket
+import socketserver
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
 import xml.etree.ElementTree as ET
 import zlib
 
@@ -25,13 +26,11 @@ views = []
 events = []
 disconnected = threading.Event()
 pressed = threading.Event()
-outage = threading.Event()
 link = "1" * 32
-session = "2" * 32
 canvas_label = "Windows desktop. Activate to open projection settings."
 
 
-def region_packet(x, y, w, h):
+def region_packet(x, y, w, h, limit):
     def chunk(kind, content):
         return struct.pack(">I", len(content)) + kind + content + struct.pack(">I", zlib.crc32(kind + content))
 
@@ -40,59 +39,52 @@ def region_packet(x, y, w, h):
     row = b"\x00" + b"".join(colors[(x + n) % 2] for n in range(w))
     png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
            + chunk(b"IDAT", zlib.compress(row * h)) + chunk(b"IEND", b""))
-    return b"ROI1" + struct.pack(">IIII", desktop_width, desktop_height, x, y) + png
+    return b"ROI2" + struct.pack(">IIIII", desktop_width, desktop_height, x, y, limit) + png
 
 
-class Host(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+class Host(socketserver.StreamRequestHandler):
+    timeout = 3
+    disable_nagle_algorithm = True
 
-    def response(self, code, body=b"", **headers):
-        self.send_response(code)
-        for name, value in headers.items():
-            self.send_header(name, str(value))
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self):
-        key = self.headers.get("X-InkBridge-Key")
-        if self.path == "/connect" and key == link:
-            assert self.headers.get("X-InkBridge-Video") == "roi1"
-            views.clear()
-            self.response(200, session.encode(), **{"X-InkBridge-Desktop": f"{desktop_width},{desktop_height}"})
-        elif self.path == "/input" and key == session:
-            body = self.rfile.read(int(self.headers["Content-Length"]))
-            for ev in json.loads(body):
-                events.append(ev)
-                if ev["kind"] == "down":
-                    pressed.set()
-                elif ev["kind"] in {"cancel", "up"}:
-                    pressed.clear()
-            self.response(204)
-        elif self.path == "/disconnect" and key == session:
+    def handle(self):
+        if self.rfile.read(32) != link.encode("ascii"):
+            return
+        self.server.active = self.request
+        views.clear()
+        self.wfile.write(b"IBU1" + struct.pack(">II", desktop_width, desktop_height))
+        previous = None
+        last_frame = 0
+        try:
+            while header := self.rfile.read(4):
+                size, = struct.unpack(">I", header)
+                assert 2 <= size <= 8192, size
+                batch = json.loads(self.rfile.read(size))
+                for ev in batch["events"]:
+                    events.append(ev)
+                    if ev["kind"] == "down":
+                        pressed.set()
+                    elif ev["kind"] in {"cancel", "up"}:
+                        pressed.clear()
+                view = batch["view"]
+                x, y, w, h, limit = (view[key] for key in ("x", "y", "w", "h", "limit"))
+                assert limit in (30, 45, 60), limit
+                w, h = min(w, desktop_width), min(h, desktop_height)
+                x, y = min(x, desktop_width - w), min(y, desktop_height - h)
+                now = time.monotonic()
+                if previous != (x, y, w, h, limit):
+                    previous = (x, y, w, h, limit)
+                    views.append((x, y, w, h))
+                    packet = region_packet(x, y, w, h, limit)
+                elif now - last_frame < .5:
+                    continue
+                self.wfile.write(struct.pack(">I", len(packet)) + packet)
+                last_frame = now
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
             pressed.clear()
+            self.server.active = None
             disconnected.set()
-            self.response(204)
-        else:
-            self.response(401)
-
-    def do_GET(self):
-        if outage.is_set():
-            self.response(503)
-            return
-        url = urlsplit(self.path)
-        if self.headers.get("X-InkBridge-Key") != session or url.path != "/region":
-            self.response(401)
-            return
-        query = parse_qs(url.query)
-        x, y, w, h, seq = (int(query[key][0]) for key in ("x", "y", "w", "h", "after"))
-        if views and views[-1] == (x, y, w, h) and seq:
-            self.response(204)
-            return
-        views.append((x, y, w, h))
-        self.response(200, region_packet(x, y, w, h),
-                      **{"X-InkBridge-Frame": seq + 1, "Content-Type": "application/octet-stream"})
 
 
 def command(*args):
@@ -101,6 +93,28 @@ def command(*args):
     except subprocess.SubprocessError:
         # A failing adb invocation can contain the full synthetic connection address.
         raise RuntimeError(f"adb {args[0]} failed on {sys.argv[1]}") from None
+
+
+@contextmanager
+def usb_test_host():
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Host) as server:
+        port = command("reverse", "--no-rebind", "tcp:0", f"tcp:{server.server_address[1]}").strip()
+        assert port.isdecimal(), "ADB reverse did not return its assigned port"
+        server.active = None
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server, port
+        finally:
+            active = server.active
+            if active is not None:
+                try:
+                    active.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            server.shutdown()
+            thread.join()
+            command("reverse", "--remove", f"tcp:{port}")
 
 
 def install_helper():
@@ -184,10 +198,9 @@ def swipe(end_x, end_y):
     assert all(0 <= event[k] <= 1 for event in events for k in ("x", "y"))
 
 
-with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host) as server:
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    assert command("shell", "getprop", "ro.kernel.qemu").strip() == "1"
-    assert command("shell", "getprop", "sys.boot_completed").strip() == "1"
+assert command("shell", "getprop", "ro.kernel.qemu").strip() == "1"
+assert command("shell", "getprop", "sys.boot_completed").strip() == "1"
+with usb_test_host() as (server, port):
     assert "Success" in command("install", "-r", sys.argv[2])
     install_helper()
     command("shell", "am", "force-stop", "com.inkbridge.android")
@@ -195,7 +208,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host) as server:
     assert "Status: ok" in command("shell", "am", "start", "-W", "-n", "com.inkbridge.android/.MainActivity")
     tap("android.widget.EditText")
     assert find("android.widget.EditText").get("focused") == "true"
-    command("shell", f"input text 'http://10.0.2.2:{server.server_port}/#{link}'")
+    command("shell", f"input text 'inkbridge://127.0.0.1:{port}/#{link}'")
     connect()
 
     canvas = next(n for n in ui().iter("node") if n.get("content-desc", "").startswith("Windows desktop."))
@@ -229,6 +242,14 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host) as server:
     assert abs(events[-1]["x"] - (vx + (x + width // 5) // 2) / (desktop_width - 1)) < .001
     print("Tap, double tap, single-finger drag and native desktop coordinates passed.")
 
+    pan("curve")
+    kinds = [ev["kind"] for ev in events]
+    assert kinds and kinds[0] == "down" and kinds[-1] == "up" and set(kinds[1:-1]) == {"move"}, kinds
+    curved_y = [(vy + (y + offset) // 2) / (desktop_height - 1) for offset in (20, 46, 20)]
+    samples = iter(events[1:-1])
+    assert all(any(abs(event["y"] - expected) < .001 for event in samples) for expected in curved_y)
+    print("A batched curved stroke retained all intermediate movement samples in order.")
+
     pan("no")
     assert not events
     swipe(x, bottom - 80)
@@ -250,13 +271,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host) as server:
     swipe(x + 120, y)
     print("Manual disconnect, reconnect and drag passed.")
 
-    outage.set()
+    server.active.shutdown(socket.SHUT_RDWR)
     assert disconnected.wait(4)
-    find("The Windows display connection closed.")
     disconnected.clear()
-    outage.clear()
     connect()
-    print("Video HTTP 503, disconnect and manual reconnect passed.")
+    print("Transport disconnect and manual reconnect passed.")
 
     events.clear()
     command("shell", f"input motionevent DOWN {x} {y}; input motionevent MOVE {x+160} {y}")

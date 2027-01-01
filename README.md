@@ -1,6 +1,6 @@
 # InkBridge
 
-InkBridge 将 Windows 11 主显示器投影到平板或手机，并接收触摸或笔输入。iPad 可通过 Safari 无线连接，或通过 InkBridge App 用 USB 连接。Android 8.0 或更新设备可通过原生 InkBridge App 无线连接。
+InkBridge 将 Windows 11 主显示器投影到平板或手机，并接收触摸或笔输入。iPad 可通过 Safari 连接，或通过 InkBridge App 用 USB 连接。Android 8.0 或更新设备使用原生 InkBridge App，通过 USB 数据线连接。
 
 ## 界面语言
 
@@ -24,13 +24,13 @@ Windows 投影面板、iPad App、Android App 和 Safari 查看页支持简体�
 
 默认端口是 `8765`，被占用时可从 PowerShell 传入 `-port 8766`。原型使用 HTTP，连接地址里的凭据用于限制访问，屏幕和输入数据只适合在可信局域网传输。目标窗口在普通桌面会话中运行。
 
-## Android 无线连接
+## Android USB 连接
 
-1. 让 Android 和 Windows 连接同一个可信 Wi-Fi 或局域网，按「无线运行」启动与 Android App 配套构建的 `InkBridge-CLI.exe`。
-2. 打开 InkBridge Android App，输入 Windows 控制台打印的完整 `http://` 地址，包括 `#` 和后面的访问凭据，再点「连接」。多个地址时选择与 Android 同一 Wi-Fi 或路由器的网卡地址。投影时隐藏系统栏和标题栏。Windows 用与 iPad USB 模式相同的 DXGI 区域采集与 PNG 编码，有需要时回退到区域 GDI。主机只采集当前视口，画面变化时发送无损 PNG，未变化时不重传图像。
+1. 在 Windows 安装 Android SDK Platform-Tools，确认 PowerShell 可以运行 `adb`。Android 打开 USB 调试，通过数据线连接 Windows，解锁手机并允许这台电脑调试。
+2. 在 Windows 运行 `.\InkBridge-CLI.exe -android-usb`。主机会通过 USB 建立 ADB reverse，只在 Windows 回环地址监听。把控制台打印的完整 `inkbridge://` 地址粘贴到 Android App，再点「连接」。连接后画面与输入在同一条 USB 上双向持续传输。Windows 复用 iPad 的 DXGI／GDI 可见区域采集、无损 PNG 编码和逐点输入。Android 保留笔迹采样，只在解码跟不上时跳过等待显示的旧画面。
 3. **单指拖动**模拟按住 Windows 鼠标左键拖动，抬起即释放。**单指双击**打开「投影设置」，单次轻触不发送输入。**双指拖动**平移画面，放大后可以查看桌面其他位置。
 4. 倍率为 1× 至 4×，默认 2×。每个 Windows 像素在 1× 对应 Android 的 1×1 物理像素，在 2× 对应 2×2，其余倍率依此类推。桌面超出屏幕时可双指平移，桌面尺寸较小的方向会居中。帧率上限为 30、45 或 60 fps，默认 60 fps。实际解码帧率随桌面变化、设备和网络而异。
-5. 双击菜单可查看帧率、诊断和连接详情，也可断开投影。点「完成」返回画布，设置会保存在设备上。App 切到后台时结束会话，返回后点「连接」可继续投影。按 Windows 控制台的 `Ctrl+C` 可停止分享。
+5. 双击菜单可查看帧率、诊断和连接详情，也可断开投影。诊断里的 PNG 接收速率统计压缩画面数据量，持续书写时应同时观察接收帧率、解码耗时和跳过帧数。App 切到后台时结束会话。重新插上同一台手机后，保持 Windows CLI 运行，待反向端口恢复后在 App 点「连接」即可沿用原地址。按 Windows 控制台的 `Ctrl+C` 可停止分享。
 
 ### Android 安装与构建
 
@@ -42,7 +42,7 @@ mkdir -p out
 cp android/app/build/outputs/apk/debug/app-debug.apk out/InkBridge-Android.apk
 ```
 
-将生成的调试版 `out/InkBridge-Android.apk` 安装到 Android 8.0 或更新设备后，按上面的无线连接步骤输入 Windows CLI 打印的完整地址。
+将生成的调试版 `out/InkBridge-Android.apk` 安装到 Android 8.0 或更新设备后，按上面的 USB 连接步骤输入 Windows CLI 打印的完整地址。
 
 ## 验收
 
@@ -53,20 +53,20 @@ cp android/app/build/outputs/apk/debug/app-debug.apk out/InkBridge-Android.apk
 
 ## Android 验收
 
-- Android 8.0 或更新设备与 Windows 连接同一可信局域网。Windows 运行配套的 `InkBridge-CLI.exe`，Android 输入控制台打印的完整地址（含 `#` 凭据）后能连接并显示画面。
+- Android 8.0 或更新设备通过 USB 数据线连接 Windows。Windows 运行配套的 `.\InkBridge-CLI.exe -android-usb`，Android 输入控制台打印的完整地址（含 `#` 凭据）后能连接并显示画面。可关闭手机 Wi-Fi 和移动数据验证链路。
 - 在 Windows 打开有细字或单像素线条的图，确认 Android 全屏隐藏系统栏和标题栏，连接详情显示无损 PNG，1× 和 2× 像素边缘清晰。改变窗口内容并连续画线，观察画面更新和跟手情况。
 - 单指拖动 Windows 画图中的画布应按住左键连续画线，抬指后笔迹停止；单次轻触不触发输入，单指快速双击打开设置。
 - 在 2× 和 1× 下双指拖动画面，确认可以移到桌面边缘。单指画线时加入第二指，应立即释放左键，随后抬起其中一指也不应继续画线。
-- 单指拖动中切到后台或断开 Wi-Fi，确认主机释放左键。断网时由 Windows 输入租约回收左键。
+- 连续画圆和 S 形曲线，确认笔迹与手势连续。拖动中切到后台或拔掉 USB 数据线，确认 Windows 释放左键，再检查重连。
 - 检查 30、45、60 fps 三档和默认 60 fps。分别切换帧率显示、诊断叠加，查看连接详情与关于，并用「恢复默认」确认设置恢复且选择能在重启 App 后保存。
 
-自动回归使用专用的英文竖屏 Android 模拟器和本机模拟主机。保持 App 的默认 2× 倍率，从项目根目录运行以下命令。将 `emulator-5580` 换成专用模拟器的 adb 序列号。`ANDROID_HOME` 指向装有 Platform 36 和 Build Tools 36.0.0 的 SDK，PATH 中需有 JDK 21、Python 3 和 ffmpeg。
+自动回归使用专用的英文竖屏 Android 模拟器、ADB reverse 和本机模拟 USB 主机。保持 App 的默认 2× 倍率，从项目根目录运行以下命令。将 `emulator-5580` 换成专用模拟器的 adb 序列号。`ANDROID_HOME` 指向装有 Platform 36 和 Build Tools 36.0.0 的 SDK，PATH 中需有 JDK 21、Python 3 和 ffmpeg。
 
 ```sh
 python3 android/tests/smoke.py emulator-5580 out/InkBridge-Android.apk
 ```
 
-自动回归覆盖无损区域帧、沉浸全屏、2× 实体像素显示、三种手势、桌面坐标、抬手释放、后台断开与重连。Windows 与 Android 真机联调按本节前面的步骤验收。
+自动回归覆盖 USB 双向帧、无损区域、沉浸全屏、2× 实体像素显示、三种手势、曲线历史采样、抬手释放、后台断开与重连。Windows 与 Android 真机联调按本节前面的步骤验收。
 
 ## USB 有线模式
 

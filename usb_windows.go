@@ -56,6 +56,10 @@ func serveUSB(ctx context.Context, control *usbControl) error {
 }
 
 func streamUSB(ctx context.Context, conn net.Conn, control *usbControl) error {
+	return streamUSBWithGreeting(ctx, conn, control, nil)
+}
+
+func streamUSBWithGreeting(ctx context.Context, conn net.Conn, control *usbControl, greet func(net.Conn, *desktop) error) error {
 	defer conn.Close()
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopClose()
@@ -64,6 +68,11 @@ func streamUSB(ctx context.Context, conn net.Conn, control *usbControl) error {
 		return err
 	}
 	defer screen.close()
+	if greet != nil {
+		if err := greet(conn, screen); err != nil {
+			return err
+		}
+	}
 	session := inputSession{mouse: usbMouse{screen}}
 	const key = "usb"
 	if err := session.connect(key); err != nil {

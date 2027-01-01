@@ -19,8 +19,9 @@ import (
 
 func main() {
 	panelFlag := flag.Bool("panel", false, "open the USB control panel")
-	port := flag.Int("port", 8765, "LAN port for the iPad viewer")
+	port := flag.Int("port", 8765, "host port for the iPad browser viewer or Android USB")
 	usb := flag.Bool("usb", false, "share the primary display over USB to the InkBridge iPad app")
+	androidUSB := flag.Bool("android-usb", false, "share the primary display over USB to the InkBridge Android app")
 	gpuCheck := flag.Bool("gpu-check", false, "test primary GPU region readback without saving pixels")
 	usbFPS := flag.Int("usb-fps", 60, "maximum USB frames per second")
 	versionFlag := flag.Bool("version", false, "print version and exit")
@@ -28,6 +29,10 @@ func main() {
 	if *versionFlag {
 		fmt.Println("InkBridge", strings.TrimSpace(version))
 		return
+	}
+	if *androidUSB && (*usb || *panelFlag || *gpuCheck) {
+		fmt.Fprintln(os.Stderr, "Use -android-usb separately from -usb, -panel, and -gpu-check.")
+		os.Exit(2)
 	}
 	if *panelFlag {
 		runPanel()
@@ -38,12 +43,16 @@ func main() {
 		os.Exit(2)
 	}
 	start := func() error { return run(*port) }
-	if *usb {
+	if *usb || *androidUSB {
 		if *usbFPS < 10 || *usbFPS > 60 {
 			fmt.Fprintln(os.Stderr, "USB fps must be between 10 and 60.")
 			os.Exit(2)
 		}
-		start = func() error { return runUSB(*usbFPS) }
+		if *androidUSB {
+			start = func() error { return runAndroidUSB(*port, *usbFPS) }
+		} else {
+			start = func() error { return runUSB(*usbFPS) }
+		}
 	}
 	if *gpuCheck {
 		runtime.LockOSThread()
@@ -76,10 +85,6 @@ func run(port int) error {
 	if err != nil {
 		return err
 	}
-	h.width, h.height = d.width, d.height
-	h.regions = make(chan regionRequest)
-	regional := new(lanRegionCapture)
-	defer regional.close()
 	listener, err := net.Listen("tcp4", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return err
@@ -112,7 +117,7 @@ func run(port int) error {
 	}()
 
 	fmt.Printf("InkBridge %s | primary display %d x %d\n", strings.TrimSpace(version), d.width, d.height)
-	fmt.Println("Open a link below in InkBridge on Android or Safari on iPad. Ctrl+C stops sharing.")
+	fmt.Println("Open a link below in Safari on the iPad. Ctrl+C stops sharing.")
 	addresses, _ := net.InterfaceAddrs()
 	for _, address := range addresses {
 		prefix, err := netip.ParsePrefix(address.String())
@@ -133,21 +138,8 @@ func run(port int) error {
 				return nil
 			}
 			return err
-		case request := <-h.regions:
-			if request.ctx.Err() != nil || !h.input.hasRegionalClient(request.key) {
-				request.result <- regionReply{status: http.StatusUnauthorized}
-				continue
-			}
-			reply, err := regional.capture(request.viewRequest, request.after)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "Android region capture:", err)
-				reply = regionReply{status: http.StatusServiceUnavailable}
-				regional.close()
-				*regional = lanRegionCapture{}
-			}
-			request.result <- reply
 		case <-ticker.C:
-			if !h.input.hasJPEGClient() {
+			if !h.input.hasClient() {
 				continue
 			}
 			frame, err := d.capture()

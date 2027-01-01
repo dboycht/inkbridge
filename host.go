@@ -67,7 +67,6 @@ type inputSession struct {
 	deadline time.Time
 	down     bool
 	closed   bool
-	regional bool
 }
 
 func equalKey(key, provided string) bool {
@@ -93,10 +92,6 @@ func (s *inputSession) release() error {
 }
 
 func (s *inputSession) connect(key string) error {
-	return s.connectVideo(key, false)
-}
-
-func (s *inputSession) connectVideo(key string, regional bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -107,7 +102,6 @@ func (s *inputSession) connectVideo(key string, regional bool) error {
 		return err
 	}
 	s.key = key
-	s.regional = regional
 	s.deadline = time.Now().Add(inputLease)
 	return nil
 }
@@ -118,16 +112,10 @@ func (s *inputSession) active(key string) bool {
 	return equalKey(s.key, key) && time.Now().Before(s.deadline)
 }
 
-func (s *inputSession) hasJPEGClient() bool {
+func (s *inputSession) hasClient() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.regional && s.key != "" && time.Now().Before(s.deadline)
-}
-
-func (s *inputSession) hasRegionalClient(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.regional && equalKey(s.key, key) && time.Now().Before(s.deadline)
+	return s.key != "" && time.Now().Before(s.deadline)
 }
 
 func (s *inputSession) expire(now time.Time) {
@@ -239,11 +227,9 @@ func (f *latestFrame) after(ctx context.Context, previous uint64) ([]byte, uint6
 }
 
 type host struct {
-	linkKey       string
-	input         inputSession
-	frames        latestFrame
-	regions       chan regionRequest
-	width, height int
+	linkKey string
+	input   inputSession
+	frames  latestFrame
 }
 
 func newHost(driver mouse) (*host, error) {
@@ -282,7 +268,6 @@ func (h *host) handler() http.Handler {
 	mux.HandleFunc("POST /input", h.receiveInput)
 	mux.HandleFunc("POST /disconnect", h.disconnect)
 	mux.HandleFunc("GET /frame", h.frame)
-	mux.HandleFunc("GET /region", h.region)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -306,20 +291,12 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid connection link", http.StatusUnauthorized)
 		return
 	}
-	regional := r.Header.Get("X-InkBridge-Video") == "roi1"
-	if regional && h.regions == nil {
-		w.WriteHeader(http.StatusNotImplemented)
-		return
-	}
 	key, err := newKey()
-	if err != nil || h.input.connectVideo(key, regional) != nil {
+	if err != nil || h.input.connect(key) != nil {
 		http.Error(w, "Could not open input session", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if regional {
-		w.Header().Set("X-InkBridge-Desktop", strconv.Itoa(h.width)+","+strconv.Itoa(h.height))
-	}
 	_, _ = io.WriteString(w, key)
 }
 
