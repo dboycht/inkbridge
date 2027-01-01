@@ -85,6 +85,8 @@ func paintPanel(c surface, s usbStatus, target int, unsaved bool, copy *panelStr
 	switch {
 	case s.missingService:
 		sub = copy.install
+	case android && s.setupFailed:
+		sub = copy.androidFailed
 	case android && s.missingADB:
 		sub = copy.installADB
 	case android && s.routeLost:

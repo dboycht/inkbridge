@@ -31,22 +31,30 @@ type androidUSBReverse struct {
 	owned       bool
 }
 
+// Setup failures the panel can explain; anything else is unexpected.
+var (
+	errADBMissing      = errors.New("install Android SDK Platform-Tools and add adb to PATH")
+	errNoAndroidDevice = errors.New("connect one Android device by USB, enable USB debugging, and accept its authorization prompt")
+)
+
 func runAndroidUSB(port, fps int) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	// Process DPI is set here for the CLI only; the panel has set it before its window exists.
+	if ok, _, err := setDPI.Call(^uintptr(3)); ok == 0 {
+		return fmt.Errorf("set per-monitor DPI awareness: %w", err)
+	}
 	control := new(usbControl)
 	control.limit.Store(int32(fps))
 	return serveAndroidUSB(ctx, port, control)
 }
 
 // serveAndroidUSB shares the display until ctx ends. Setup failures return at
-// once so the caller decides whether to retry.
+// once so the caller decides whether to retry. It must not touch process DPI:
+// the panel already set it, and a second call is rejected.
 func serveAndroidUSB(ctx context.Context, port int, control *usbControl) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if ok, _, err := setDPI.Call(^uintptr(3)); ok == 0 {
-		return fmt.Errorf("set per-monitor DPI awareness: %w", err)
-	}
 	control.reset(projectionWaiting)
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	if err != nil {
@@ -125,8 +133,9 @@ func serveAndroidUSBPanel(ctx context.Context, port int, control *usbControl) er
 			return nil
 		}
 		if err != nil {
+			known := errors.Is(err, errADBMissing) || errors.Is(err, errNoAndroidDevice)
 			control.change(func(s *usbStatus) {
-				*s = usbStatus{state: projectionWaiting, missingADB: strings.Contains(err.Error(), "Platform-Tools")}
+				*s = usbStatus{state: projectionWaiting, missingADB: errors.Is(err, errADBMissing), setupFailed: !known}
 			})
 			fmt.Printf("Android USB unavailable: %v. Retrying automatically.\n", err)
 		}
@@ -143,14 +152,14 @@ func serveAndroidUSBPanel(ctx context.Context, port int, control *usbControl) er
 func openAndroidUSBReverse(ctx context.Context, port int) (*androidUSBReverse, error) {
 	adb, err := exec.LookPath("adb")
 	if err != nil {
-		return nil, fmt.Errorf("install Android SDK Platform-Tools and add adb to PATH: %w", err)
+		return nil, fmt.Errorf("%w: %w", errADBMissing, err)
 	}
 	setupCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	serialOutput, err := exec.CommandContext(setupCtx, adb, "-d", "get-serialno").Output()
 	serial := strings.TrimSpace(string(serialOutput))
 	if err != nil || serial == "" || serial == "unknown" {
-		return nil, fmt.Errorf("connect one Android device by USB, enable USB debugging, and accept its authorization prompt")
+		return nil, errNoAndroidDevice
 	}
 	local := "tcp:" + strconv.Itoa(port)
 	// A fixed device port keeps the app free of any address; rebind replaces a stale mapping.

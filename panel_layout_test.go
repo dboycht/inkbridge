@@ -40,6 +40,7 @@ func TestPanelLayout(t *testing.T) {
 		{state: projectionWaiting},
 		{state: projectionActive, effectiveFPS: 60, device: "GPU"},
 		{state: projectionWaiting, missingADB: true},
+		{state: projectionWaiting, setupFailed: true},
 		{state: projectionWaiting, missingService: true},
 		{state: projectionWaiting, routeLost: true},
 	}

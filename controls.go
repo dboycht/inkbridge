@@ -15,7 +15,7 @@ type usbStatus struct {
 	device, backend, region, rate string
 	effectiveFPS                  int
 	missingService, missingADB    bool
-	routeLost                     bool
+	routeLost, setupFailed        bool
 }
 type usbControl struct {
 	limit   atomic.Int32
