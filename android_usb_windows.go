@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,7 +24,17 @@ const (
 	// The Android app always connects to this device-side port of the adb reverse tunnel.
 	androidUSBDevicePort = 48769
 	androidAppComponent  = "com.inkbridge.android/.MainActivity"
+	// CREATE_NO_WINDOW. The panel has no console, so Windows would otherwise open a
+	// visible one for every adb client it starts and take the foreground each time.
+	createNoWindow = 0x08000000
 )
+
+// adbCommand runs one adb client without a console window.
+func adbCommand(ctx context.Context, adb string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, adb, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	return cmd
+}
 
 type androidUSBReverse struct {
 	adb, serial string
@@ -118,7 +129,7 @@ func serveAndroidUSB(ctx context.Context, port int, control *usbControl) error {
 // launchAndroidApp brings the app forward and asks it to connect, so starting
 // the share on Windows needs nothing on the phone.
 func launchAndroidApp(ctx context.Context, r *androidUSBReverse) {
-	output, err := exec.CommandContext(ctx, r.adb, "-s", r.serial, "shell", "am", "start", "-n", androidAppComponent, "--ez", "autoconnect", "true").CombinedOutput()
+	output, err := adbCommand(ctx, r.adb, "-s", r.serial, "shell", "am", "start", "-n", androidAppComponent, "--ez", "autoconnect", "true").CombinedOutput()
 	if err != nil {
 		fmt.Printf("Open InkBridge on Android and tap Connect. (%s)\n", strings.TrimSpace(string(output)))
 	}
@@ -156,14 +167,14 @@ func openAndroidUSBReverse(ctx context.Context, port int) (*androidUSBReverse, e
 	}
 	setupCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	serialOutput, err := exec.CommandContext(setupCtx, adb, "-d", "get-serialno").Output()
+	serialOutput, err := adbCommand(setupCtx, adb, "-d", "get-serialno").Output()
 	serial := strings.TrimSpace(string(serialOutput))
 	if err != nil || serial == "" || serial == "unknown" {
 		return nil, errNoAndroidDevice
 	}
 	local := "tcp:" + strconv.Itoa(port)
 	// A fixed device port keeps the app free of any address; rebind replaces a stale mapping.
-	if err := exec.CommandContext(setupCtx, adb, "-s", serial, "reverse", "tcp:"+strconv.Itoa(androidUSBDevicePort), local).Run(); err != nil {
+	if err := adbCommand(setupCtx, adb, "-s", serial, "reverse", "tcp:"+strconv.Itoa(androidUSBDevicePort), local).Run(); err != nil {
 		return nil, fmt.Errorf("configure ADB reverse on the USB device: %w", err)
 	}
 	return &androidUSBReverse{adb: adb, serial: serial, local: local, owned: true}, nil
@@ -174,7 +185,7 @@ func (r *androidUSBReverse) deviceEndpoint() string {
 }
 
 func (r *androidUSBReverse) target(ctx context.Context) (string, error) {
-	output, err := exec.CommandContext(ctx, r.adb, "-s", r.serial, "reverse", "--list").Output()
+	output, err := adbCommand(ctx, r.adb, "-s", r.serial, "reverse", "--list").Output()
 	if err != nil {
 		return "", fmt.Errorf("previously selected USB device unavailable: %w", err)
 	}
@@ -192,7 +203,7 @@ func (r *androidUSBReverse) ensure(ctx context.Context) error {
 	if err != nil || target == r.local {
 		return err
 	}
-	if err := exec.CommandContext(ctx, r.adb, "-s", r.serial, "reverse", r.deviceEndpoint(), r.local).Run(); err != nil {
+	if err := adbCommand(ctx, r.adb, "-s", r.serial, "reverse", r.deviceEndpoint(), r.local).Run(); err != nil {
 		return fmt.Errorf("restore reverse mapping to device port %d: %w", androidUSBDevicePort, err)
 	}
 	r.owned = true
@@ -206,7 +217,7 @@ func (r *androidUSBReverse) close() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if target, err := r.target(ctx); err == nil && target == r.local {
-		_ = exec.CommandContext(ctx, r.adb, "-s", r.serial, "reverse", "--remove", r.deviceEndpoint()).Run()
+		_ = adbCommand(ctx, r.adb, "-s", r.serial, "reverse", "--remove", r.deviceEndpoint()).Run()
 	}
 }
 

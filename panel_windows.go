@@ -54,7 +54,8 @@ type panel struct {
 	langChoice  int
 	langUnsaved bool
 	cancel      context.CancelFunc
-	done        chan error
+	done        chan struct{}
+	stopping    bool
 	status      usbStatus
 	unsaved     bool
 	target      int
@@ -154,13 +155,32 @@ func (p *panel) drawButton(b *buttonDraw) {
 		user32.NewProc("DrawFocusRect").Call(b.dc, uintptr(unsafe.Pointer(&r)))
 	}
 }
-func (p *panel) stop() {
+
+// stop cancels the share and returns at once: ending the Android share runs adb,
+// which must not keep the window thread waiting. The share goroutine closes done,
+// and the panel returns to idle on WM_APP + 2.
+func (p *panel) stop(hwnd uintptr) {
+	if p.cancel == nil || p.stopping {
+		return
+	}
+	p.cancel()
+	p.stopping = true
+	done := p.done
+	go func() {
+		<-done
+		postMessage.Call(hwnd, 0x8002, 0, 0)
+	}()
+}
+
+// closeShare is the synchronous form for WM_CLOSE: the process must not exit
+// before the share has cleaned up.
+func (p *panel) closeShare() {
 	if p.cancel == nil {
 		return
 	}
 	p.cancel()
 	<-p.done
-	p.cancel = nil
+	p.cancel, p.stopping = nil, false
 	p.reset(projectionIdle)
 }
 func (p *panel) refresh(hwnd uintptr) {
@@ -184,16 +204,17 @@ func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		}
 		if id == 1 {
 			if p.cancel != nil {
-				p.stop()
+				p.stop(hwnd)
 			} else {
 				ctx, cancel := context.WithCancel(context.Background())
-				p.cancel = cancel
-				p.done = make(chan error, 1)
+				p.cancel, p.stopping = cancel, false
+				done := make(chan struct{})
+				p.done = done
 				p.reset(projectionWaiting)
 				if p.target == targetAndroid {
-					go func() { p.done <- serveAndroidUSBPanel(ctx, androidPanelPort, &p.usbControl) }()
+					go func() { defer close(done); _ = serveAndroidUSBPanel(ctx, androidPanelPort, &p.usbControl) }()
 				} else {
-					go func() { p.done <- serveUSB(ctx, &p.usbControl) }()
+					go func() { defer close(done); _ = serveUSB(ctx, &p.usbControl) }()
 				}
 			}
 		} else if id == 2 {
@@ -218,6 +239,11 @@ func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			p.refresh(hwnd)
 		}
 		return 0
+	case 0x8002: // WM_APP + 2: the share has ended after Stop
+		p.cancel, p.stopping = nil, false
+		p.reset(projectionIdle)
+		p.refresh(hwnd)
+		return 0
 	case 0x2b: // WM_DRAWITEM
 		// WM_DRAWITEM supplies a borrowed DRAWITEMSTRUCT for this callback only.
 		p.drawButton(*(**buttonDraw)(unsafe.Pointer(&l)))
@@ -235,7 +261,7 @@ func (p *panel) proc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		user32.NewProc("EndPaint").Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		return 0
 	case 2:
-		p.stop()
+		p.closeShare()
 		user32.NewProc("PostQuitMessage").Call(0)
 		return 0
 	}
