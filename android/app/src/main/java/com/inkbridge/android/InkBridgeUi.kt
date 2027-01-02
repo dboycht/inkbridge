@@ -71,6 +71,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -408,7 +413,21 @@ private fun SettingsControls(preferences: ProjectionPreferences, onChange: (Proj
         AlertDialog(
             onDismissRequest = { aboutOpen = false },
             title = { Text(stringResource(R.string.about)) },
-            text = { Text(stringResource(R.string.about_content, BuildConfig.VERSION_NAME)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.about_content, BuildConfig.VERSION_NAME))
+                    // A Url link opens through LocalUriHandler when tapped.
+                    val url = stringResource(R.string.project_url)
+                    Text(
+                        buildAnnotatedString {
+                            withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary)))) {
+                                append(url)
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
             confirmButton = { TextButton(onClick = { aboutOpen = false }) { Text(stringResource(R.string.done)) } },
         )
     }
