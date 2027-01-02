@@ -303,10 +303,13 @@ internal fun ProjectionScreen(
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - backProgress * 0.22f },
         )
         if (diagnostics != null && (preferences.showFps || preferences.showDiagnostics)) {
+            // Nothing above this Surface sets a content color, and contentColorFor does not
+            // know a tinted container, so the text would fall back to black.
             Surface(
                 modifier = Modifier.safeDrawingPadding().padding(8.dp),
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val stats = diagnostics.stats
@@ -317,6 +320,7 @@ internal fun ProjectionScreen(
                         Text(
                             stringResource(R.string.diagnostics, stats.receivedFps(), stats.mib(),
                                 stats.decodeMs(), stats.skipped(), diagnostics.area),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -404,7 +408,7 @@ private fun SettingsControls(preferences: ProjectionPreferences, onChange: (Proj
         AlertDialog(
             onDismissRequest = { aboutOpen = false },
             title = { Text(stringResource(R.string.about)) },
-            text = { Text(stringResource(R.string.about_content, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) },
+            text = { Text(stringResource(R.string.about_content, BuildConfig.VERSION_NAME)) },
             confirmButton = { TextButton(onClick = { aboutOpen = false }) { Text(stringResource(R.string.done)) } },
         )
     }

@@ -35,5 +35,5 @@
     <string name="diagnostics">USB: %1$.1f fps · PNG: %2$.2f MiB/s\nDecode: %3$.2f ms · Skipped: %4$d\nVisible area: %5$s</string>
     <string name="restore_defaults">Restore defaults</string>
     <string name="about">About InkBridge</string>
-    <string name="about_content">Version %1$s · Build %2$d\n\nDrag with one finger to hold and move the Windows left mouse button.\nDouble-tap with one finger to open Projection Settings.\nDrag with two fingers to pan the display.\n\nMIT License · Mizuki</string>
+    <string name="about_content">Version %1$s\n\nInkBridge brings the Windows desktop to Android over a USB data cable, so a finger or stylus works directly on the computer.\n\nConnect\nConnect Android to Windows with a USB data cable and turn on USB debugging. Click “Start USB projection” on Windows; the phone connects by itself.\n\nGestures\nDrag with one finger: hold and move the Windows left mouse button\nDouble-tap with one finger: open Projection Settings\nDrag with two fingers: pan the display\n\nMIT License · Mizuki</string>
 </resources>

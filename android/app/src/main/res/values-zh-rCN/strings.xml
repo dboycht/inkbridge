@@ -32,5 +32,5 @@
     <string name="diagnostics">USB：%1$.1f fps · PNG：%2$.2f MiB/s\n解码：%3$.2f ms · 跳过：%4$d\n可见区域：%5$s</string>
     <string name="restore_defaults">恢复默认值</string>
     <string name="about">关于 InkBridge</string>
-    <string name="about_content">版本 %1$s · 构建 %2$d\n\n单指拖动对应 Windows 左键按住拖动。\n单指双击打开投影设置。\n双指拖动平移投影画面。\n\nMIT 许可证 · Mizuki</string>
+    <string name="about_content">版本 %1$s\n\nInkBridge 把 Windows 桌面通过 USB 数据线投到 Android，用手指或触控笔直接在电脑上操作。\n\n连接\n用数据线连接 Windows 并开启 USB 调试，在电脑上点「开始 USB 投影」，手机会自动连接。\n\n手势\n单指拖动：按住 Windows 左键拖动\n单指双击：打开投影设置\n双指拖动：平移画面\n\nMIT 许可证 · Mizuki</string>
 </resources>
