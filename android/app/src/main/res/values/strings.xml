@@ -9,8 +9,14 @@
     <string name="disconnected">Disconnected</string>
     <string name="connecting">Connecting</string>
     <string name="projecting">Projecting</string>
-    <string name="connection_hint">Connect Android to Windows with a USB data cable, then tap Connect.</string>
+    <string name="connection_hint">Connect Android to Windows with a USB data cable and click “Start USB projection” on Windows. The phone connects by itself; after a disconnect, tap Connect here.</string>
     <string name="connection_failed">Could not connect over USB. Check the cable and that sharing has started on Windows.</string>
+    <string name="computer_not_connected">No computer detected</string>
+    <string name="usb_debugging_off">USB debugging is off</string>
+    <string name="computer_connected">Computer connected</string>
+    <string name="usb_not_connected">No computer detected. Connect Android to Windows with a USB data cable.</string>
+    <string name="usb_no_debugging">Computer connected. Turn on USB debugging on this phone and allow this computer.</string>
+    <string name="waiting_for_windows">Computer connected. On Windows, click “Start USB projection”.</string>
     <string name="input_backlog">The USB input queue filled. Reconnect to continue.</string>
     <string name="input_closed">The Windows input connection closed.</string>
     <string name="video_closed">The Windows display connection closed.</string>

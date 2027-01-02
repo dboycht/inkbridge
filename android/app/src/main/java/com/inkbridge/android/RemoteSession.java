@@ -6,8 +6,10 @@ import android.os.SystemClock;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -26,6 +28,8 @@ final class RemoteSession {
         void onDesktop(int width, int height);
         void onFrame(Frame frame, Stats stats);
         void onFailure(int message);
+        // Nothing answered on the reverse port, so Windows has not started sharing.
+        void onNotSharing();
     }
 
     record Stats(double fps, double receivedFps, double mib, double decodeMs, int skipped) {
@@ -136,6 +140,15 @@ final class RemoteSession {
             new Thread(() -> runInput(output), "InkBridge USB input").start();
             new Thread(() -> runDecoder(width, height), "InkBridge PNG decoder").start();
             receiveVideo(input);
+        } catch (ConnectException | EOFException e) {
+            // adb reverse exists only while Windows shares: refused is no tunnel, and
+            // end of stream before the greeting is a stale one whose Windows side is gone.
+            if (connected) {
+                stop(R.string.video_closed);
+            } else {
+                stop(0);
+                listener.onNotSharing();
+            }
         } catch (IOException e) {
             stop(connected ? R.string.video_closed : R.string.connection_failed);
         }

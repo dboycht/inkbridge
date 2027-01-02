@@ -27,7 +27,7 @@ Windows 投影面板、iPad App、Android App 和 Safari 查看页支持简体�
 ## Android USB 连接
 
 1. 在 Windows 安装 Android SDK Platform-Tools，确认 PowerShell 可以运行 `adb`。Android 打开 USB 调试，通过数据线连接 Windows，解锁手机并允许这台电脑调试。
-2. 在 Windows 运行 `.\InkBridge-CLI.exe -android-usb`，或在面板把「设备」切到 Android 后点「开始 USB 投影」。主机会通过 USB 建立固定端口的 ADB reverse，只在 Windows 回环地址监听，并自动在手机上打开 InkBridge 完成连接，手机上不需要输入任何地址；也可以在手机 App 点「连接」。USB 链路本身可信，两端不交换密钥。连接后画面与输入在同一条 USB 上双向持续传输。Windows 复用 iPad 的 DXGI／GDI 可见区域采集、无损 PNG 编码和逐点输入。Android 保留笔迹采样，只在解码跟不上时跳过等待显示的旧画面。
+2. 在 Windows 运行 `.\InkBridge-CLI.exe -android-usb`，或在面板把「设备」切到 Android 后点「开始 USB 投影」。主机会通过 USB 建立固定端口的 ADB reverse，只在 Windows 回环地址监听，并自动在手机上打开 InkBridge 完成连接，手机上不需要输入任何地址；也可以在手机 App 点「连接」（前提是 Windows 已开始共享；否则手机按 USB 状态提示「未检测到电脑」「未开启 USB 调试」或「已连接电脑，请在电脑上点击「开始 USB 投影」」）。USB 链路本身可信，两端不交换密钥。连接后画面与输入在同一条 USB 上双向持续传输。Windows 复用 iPad 的 DXGI／GDI 可见区域采集、无损 PNG 编码和逐点输入。Android 保留笔迹采样，只在解码跟不上时跳过等待显示的旧画面。
 3. **单指拖动**模拟按住 Windows 鼠标左键拖动，抬起即释放。**单指双击**打开「投影设置」，单次轻触不发送输入。**双指拖动**平移画面，放大后可以查看桌面其他位置。
 4. 倍率为 1× 至 4×，默认 2×。每个 Windows 像素在 1× 对应 Android 的 1×1 物理像素，在 2× 对应 2×2，其余倍率依此类推。桌面超出屏幕时可双指平移，桌面尺寸较小的方向会居中。帧率上限为 30、45 或 60 fps，默认 60 fps。实际解码帧率随桌面变化、设备和网络而异。
 5. 未连接时可以从底部导航进入「设置」。全屏投影时双击画布，可打开设置、查看诊断或断开投影。诊断里的 PNG 接收速率统计压缩画面数据量，持续书写时应同时观察接收帧率、解码耗时和跳过帧数。App 切到后台时结束会话。重新插上同一台手机后，保持 Windows 运行，待反向端口恢复后 InkBridge 会再次自动打开并连接。按 Windows 控制台的 `Ctrl+C` 可停止分享。

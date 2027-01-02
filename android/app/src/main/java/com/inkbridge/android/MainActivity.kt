@@ -1,9 +1,11 @@
 package com.inkbridge.android
 
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
@@ -14,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -147,7 +150,30 @@ class MainActivity : ComponentActivity() {
                     if (id == generation) disconnect(message)
                 }
             }
+
+            override fun onNotSharing() {
+                runOnUiThread {
+                    if (id == generation) disconnect(usbGuidance())
+                }
+            }
         }).also { it.start() }
+    }
+
+    // Windows opens the USB tunnel only while it shares. The sticky USB state
+    // broadcast tells a computer from a charger; USB debugging is a global setting.
+    private fun usbGuidance(): Int {
+        val state = ContextCompat.registerReceiver(this, null,
+            IntentFilter("android.hardware.usb.action.USB_STATE"), ContextCompat.RECEIVER_EXPORTED)
+        val toComputer = state != null && state.getBooleanExtra("connected", false) &&
+            state.getBooleanExtra("configured", false)
+        val debugging = runCatching {
+            Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0)
+        }.getOrDefault(0) == 1
+        return when {
+            !toComputer -> R.string.usb_not_connected
+            !debugging -> R.string.usb_no_debugging
+            else -> R.string.waiting_for_windows
+        }
     }
 
     private fun display(update: VideoUpdate) {

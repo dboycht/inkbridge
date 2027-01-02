@@ -209,12 +209,16 @@ def swipe(end_x, end_y):
 
 assert command("shell", "getprop", "ro.kernel.qemu").strip() == "1"
 assert command("shell", "getprop", "sys.boot_completed").strip() == "1"
+assert "Success" in command("install", "-r", sys.argv[2])
+command("shell", "am", "force-stop", "com.inkbridge.android")
+command("shell", "wm", "dismiss-keyguard")
+assert "Status: ok" in command("shell", "am", "start", "-W", "-n", component)
+# Without adb reverse the reverse port refuses, and the emulator has no USB computer.
+tap("Connect")
+find("No computer detected")
+print("Connect without a computer explains the next step.")
 with usb_test_host() as server:
-    assert "Success" in command("install", "-r", sys.argv[2])
     install_helper()
-    command("shell", "am", "force-stop", "com.inkbridge.android")
-    command("shell", "wm", "dismiss-keyguard")
-    assert "Status: ok" in command("shell", "am", "start", "-W", "-n", component)
     connect()
 
     canvas = next(n for n in ui().iter("node") if n.get("content-desc", "").startswith("Windows desktop."))

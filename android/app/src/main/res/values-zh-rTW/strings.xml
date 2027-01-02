@@ -8,8 +8,14 @@
     <string name="disconnected">已中斷連線</string>
     <string name="connecting">正在連線</string>
     <string name="projecting">正在投影</string>
-    <string name="connection_hint">用 USB 傳輸線連接 Android 和 Windows，然後點「連線」。</string>
+    <string name="connection_hint">用 USB 傳輸線連接 Windows，在電腦上點「開始 USB 投影」；手機會自動連線，中斷後也可在這裡點「連線」。</string>
     <string name="connection_failed">USB 連線失敗，請檢查傳輸線，並確認 Windows 已開始共用。</string>
+    <string name="computer_not_connected">未連接電腦</string>
+    <string name="usb_debugging_off">未開啟 USB 偵錯</string>
+    <string name="computer_connected">已連接電腦</string>
+    <string name="usb_not_connected">未偵測到電腦，請用 USB 傳輸線連接 Windows。</string>
+    <string name="usb_no_debugging">已連接電腦，請在手機上開啟 USB 偵錯，並允許這台電腦偵錯。</string>
+    <string name="waiting_for_windows">已連接電腦，請在電腦上點「開始 USB 投影」。</string>
     <string name="input_backlog">USB 輸入佇列已滿，請重新連線。</string>
     <string name="input_closed">Windows 輸入連線已中斷。</string>
     <string name="video_closed">Windows 畫面連線已中斷。</string>

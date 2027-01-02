@@ -210,22 +210,32 @@ private fun PageColumn(modifier: Modifier = Modifier, maxContentWidth: Dp = 640.
     }
 }
 
+// USB guidance names what the phone sees of the computer instead of "disconnected".
+private fun headerStatus(status: Int): Int = when (status) {
+    R.string.usb_not_connected -> R.string.computer_not_connected
+    R.string.usb_no_debugging -> R.string.usb_debugging_off
+    R.string.waiting_for_windows -> R.string.computer_connected
+    R.string.disconnected, R.string.connecting -> status
+    else -> R.string.disconnected
+}
+
 @Composable
 private fun ConnectionScreen(status: Int, onConnect: () -> Unit, modifier: Modifier = Modifier) {
     val connecting = status == R.string.connecting
     val connectionError = status.takeUnless { it == R.string.disconnected || connecting }
+    // A connected computer is the next step, not a failure.
+    val messageColor = if (status == R.string.waiting_for_windows) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
     PageColumn(modifier, maxContentWidth = 800.dp) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val headerStatus = if (connectionError == null) status else R.string.disconnected
             if (maxWidth >= 600.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    ConnectionOverview(headerStatus, Modifier.weight(0.9f))
-                    ConnectionForm(connecting, connectionError, onConnect, Modifier.weight(1.1f))
+                    ConnectionOverview(headerStatus(status), Modifier.weight(0.9f))
+                    ConnectionForm(connecting, connectionError, messageColor, onConnect, Modifier.weight(1.1f))
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    ConnectionOverview(headerStatus, Modifier.fillMaxWidth())
-                    ConnectionForm(connecting, connectionError, onConnect, Modifier.fillMaxWidth())
+                    ConnectionOverview(headerStatus(status), Modifier.fillMaxWidth())
+                    ConnectionForm(connecting, connectionError, messageColor, onConnect, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -258,7 +268,7 @@ private fun ConnectionOverview(status: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ConnectionForm(connecting: Boolean, connectionError: Int?, onConnect: () -> Unit, modifier: Modifier) {
+private fun ConnectionForm(connecting: Boolean, connectionError: Int?, messageColor: Color, onConnect: () -> Unit, modifier: Modifier) {
     OutlinedCard(
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -269,7 +279,7 @@ private fun ConnectionForm(connecting: Boolean, connectionError: Int?, onConnect
             if (connectionError != null) {
                 Text(
                     stringResource(connectionError),
-                    color = MaterialTheme.colorScheme.error,
+                    color = messageColor,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
