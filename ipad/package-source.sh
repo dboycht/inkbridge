@@ -18,6 +18,7 @@ mkdir -p "$bundle/ipad"
 cp "$root/LICENSE" "$root/version.txt" "$bundle/"
 cp "$root/ipad/README.md" "$bundle/README.md"
 cp "$root/ipad/project.yml" "$bundle/ipad/"
+cp "$root/ipad/install.sh" "$bundle/ipad/"
 rsync -r --prune-empty-dirs \
   --include='*/' --include='*.swift' --include='*.strings' --include='*.stringsdict' \
   --include='*.xcstrings' --include='*.plist' --include='Contents.json' \

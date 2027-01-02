@@ -11,7 +11,8 @@ targets:
     settings:
       base:
         SWIFT_VERSION: "6.0"
-        PRODUCT_BUNDLE_IDENTIFIER: dev.inkbridge.USBDisplay
+        # Every team signs its own identifier; see ipad/README.md.
+        PRODUCT_BUNDLE_IDENTIFIER: ${INKBRIDGE_BUNDLE_ID}
         CURRENT_PROJECT_VERSION: "9"
         MARKETING_VERSION: ${INKBRIDGE_VERSION}
         GENERATE_INFOPLIST_FILE: YES

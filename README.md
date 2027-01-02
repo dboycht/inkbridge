@@ -74,10 +74,10 @@ python3 android/tests/smoke.py emulator-5580 out/InkBridge-Android.apk
 
 默认发送上限为 60 fps。用 `-usb -usb-fps 45` 对比原上限。每 5 秒的 `Active host capture-to-write` 统计变化帧从开始采集到写入返回的第 95 百分位和最大耗时，排除静止保活，不包括等待下一次采集和 iPad 解码显示。
 
-1. 在 Mac 安装 Xcode 和 XcodeGen。从项目根目录运行以下命令，打开生成的 `ipad/InkBridge.xcodeproj`。选择 iPad 真机和自己的 Signing Team，点 Run 安装并启动 InkBridge。
+1. iPad 端有三种装法，详见 [iPad 构建和安装](ipad/README.md)：侧载 Release 里的未签名 `.ipa`（AltStore / Sideloadly 用自己的 Apple ID 重签，不用改任何东西）；`INKBRIDGE_TEAM=<Team ID> bash ipad/install.sh` 一条命令装机；或用 XcodeGen 生成工程后在 Xcode 里选自己的 Team 点 Run。源码不含个人证书或团队信息，Bundle Identifier 已参数化为 `INKBRIDGE_BUNDLE_ID`（默认 `dev.inkbridge.USBDisplay`，冲突时换成自己的）：
 
    ```sh
-   INKBRIDGE_VERSION=$(cat version.txt) xcodegen generate --spec ipad/project.yml
+   INKBRIDGE_VERSION=$(cat version.txt) INKBRIDGE_BUNDLE_ID=com.example.inkbridge xcodegen generate --spec ipad/project.yml
    ```
 
 2. 在 Windows 11 x64 安装 Apple Devices，用支持数据传输的线连接 iPad，解锁并按提示信任 Windows。确认 Apple Devices 能看到 iPad，让 InkBridge 保持在 iPad 前台。
@@ -93,7 +93,7 @@ USB 模式使用 Apple Mobile Device Service 的本机连接。有线版和 [USB
 
 ## iPad 发布附件
 
-在仓库根目录运行 `bash ipad/package-source.sh`，生成 `out/inkbridge-<版本>-ipad-source.zip`，作为同版本 Release 的 iPad 附件。解压后可以在 Mac 用 XcodeGen 生成工程，并用自己的 Apple 开发团队签名装机。详见 [iPad 构建和安装](ipad/README.md)。
+在仓库根目录运行 `bash ipad/package-source.sh` 生成 `out/inkbridge-<版本>-ipad-source.zip`，运行 `bash ipad/package-ipa.sh` 生成未签名的 `out/inkbridge-<版本>-ipad-unsigned.ipa`（Release 配置，供 AltStore / Sideloadly 侧载），两者一起作为同版本 Release 的 iPad 附件。源码包解压后可以用 `ipad/install.sh` 或 XcodeGen + Xcode 以自己的 Apple ID 签名装机，详见 [iPad 构建和安装](ipad/README.md)。
 
 ## 构建和检查
 
